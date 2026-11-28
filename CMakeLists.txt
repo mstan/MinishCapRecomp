@@ -59,11 +59,6 @@ add_executable(verify_rom_hash tools/verify_rom_hash/main.cpp)
 # The game links separate generated stock and exact DE1.4 native programs.
 # ROMs, the author patch, and generated sources remain local build inputs.
 # ─────────────────────────────────────────────────────────────────────
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/recompiled.cpp")
-    message(FATAL_ERROR
-        "Stale monolithic generated/recompiled.cpp found. Regenerate with "
-        "symbols/minishcap.toml and the current gbarecomp before building.")
-endif()
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/definitive14/de14_dispatch_table.cpp"
    OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/definitive14/de14_rom_data.h")
     message(FATAL_ERROR
@@ -71,10 +66,11 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/definitive14/de14_dispatch_
         "Run tools/generate_definitive14.py with the current gba_recompile, "
         "your original USA ROM and exact author USA1.4 IPS; see README.md.")
 endif()
-file(GLOB MINISH_GENERATED_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/generated/*.c"
-    "${CMAKE_CURRENT_SOURCE_DIR}/generated/*.cpp"
+gbarecomp_collect_generated_sources(MINISH_GENERATED_SOURCES
+    DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/generated")
+file(GLOB MINISH_DE14_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/definitive14/*.cpp")
+list(APPEND MINISH_GENERATED_SOURCES ${MINISH_DE14_SOURCES})
 
 set(MINISH_RUNTIME_SOURCES
     src/main.cpp
@@ -121,20 +117,7 @@ target_include_directories(MinishCapRecomp PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/generated/definitive14"
 )
 
-target_link_libraries(MinishCapRecomp PRIVATE
-    # --start-group/--end-group lets ld re-iterate the gbarecomp static
-    # libs to resolve their mutual references (runtime_arm.cpp in
-    # armv4t references kBiosDispatchTable defined in runtime, etc.).
-    # Without it, the single left-to-right linker scan misses
-    # cross-library refs that surface only after both libs have been
-    # partially processed.
-    "-Wl,--start-group"
-    gbarecomp_runtime
-    gbarecomp_debug
-    gbarecomp_gba
-    gbarecomp_armv4t
-    "-Wl,--end-group"
-)
+gbarecomp_target_runtime(MinishCapRecomp)
 
 target_compile_definitions(MinishCapRecomp PRIVATE
     GBARECOMP_DEFAULT_DEBUG_PORT=19842
@@ -442,8 +425,4 @@ if(BUILD_TESTING)
     endif()
 endif()
 
-if(MSVC)
-    target_link_options(MinishCapRecomp PRIVATE /STACK:16777216)
-elseif(MINGW OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "MSYS")
-    target_link_options(MinishCapRecomp PRIVATE -Wl,--stack,16777216)
-endif()
+gbarecomp_target_link_host_stack(MinishCapRecomp PRIVATE 16777216)
