@@ -20,7 +20,7 @@ The pattern is the same for every milestone:
 - Sync point: pre-boot.
 - Observable: SHA-1 of the loaded ROM bytes.
 - Pass: matches `config/<region>.toml [rom] sha1`.
-- Re-test: `verify_rom_hash <path> [region]`.
+- Re-test: the shared engine build entry, which verifies the original image identity.
 
 ## Milestone 2 — Header / entrypoint decoded
 

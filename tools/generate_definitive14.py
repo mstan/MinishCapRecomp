@@ -3,13 +3,15 @@
 
 This developer build step accepts only the supported original ROM and author
 patch. Runtime players select only the original cartridge and tick the mod.
-Neither original input is changed; generated ROM/code remain local build data.
+Neither original input is changed. Only generated code/data is written; the
+Definitive Edition overlay is compiled directly from memory.
 """
 import argparse
 import hashlib
+import json
+import os
 from pathlib import Path
 import subprocess
-import tempfile
 
 STOCK = "b4bd50e4131b027c334547b4524e2dbbd4227130"
 PATCH = "c96b61dff8563d4b9e1fe5730c985f1523aca57f89a6f0a4655b11313c6c24b2"
@@ -80,29 +82,49 @@ def main():
                         help="refresh built-in data beside an existing native program")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
-    out = (args.out or root / "generated").resolve()
+    out = (args.out or root / "build/generated").resolve()
+    if out.drive.lower() == "c:":
+        parser.error("Generated files must be on a non-C: drive; supply --out")
+    scratch = out / ".tmp"
+    scratch.mkdir(parents=True, exist_ok=True)
+    os.environ.update(TEMP=str(scratch), TMP=str(scratch))
     original = args.rom.read_bytes()
-    image = exact_image(original, args.ips.read_bytes())
-    write_runtime_data(original, image, out / "definitive14")
+    patch = args.ips.read_bytes()
+    image = exact_image(original, patch)
     if args.runtime_data_only:
+        write_runtime_data(original, image, out / "definitive14")
         return
     if not args.compiler:
         parser.error("--compiler is required unless --runtime-data-only is used")
     source_configs = [root / "symbols/minishcap.toml", root / "symbols/minishcap_reviewed.toml"]
+    inputs = [args.compiler.resolve(), Path(__file__).resolve(), *source_configs]
+    identity = {"original": hashlib.sha1(original).hexdigest(),
+                "patch": hashlib.sha256(patch).hexdigest(),
+                "inputs": [[str(path), hashlib.sha256(path.read_bytes()).hexdigest()]
+                           for path in inputs]}
+    stamp = out / "minish_generation.json"
+    if stamp.is_file():
+        previous = json.loads(stamp.read_text(encoding="utf-8"))
+        outputs = previous.get("outputs", [])
+        if (previous.get("identity") == identity and outputs
+                and all((out / name).is_file() for name in outputs)):
+            print(f"Native stock and Definitive Edition sources current: {out}")
+            return
+    write_runtime_data(original, image, out / "definitive14")
     subprocess.run([str(args.compiler.resolve()), "--rom", str(args.rom.resolve()),
         *[arg for config in source_configs for arg in ("--config", str(config))],
         "--out", str(out)], check=True)
-    with tempfile.TemporaryDirectory(prefix="minish-de14-") as temp:
-        temp = Path(temp)
-        rom = temp / "definitive14-usa.gba"
-        rom.write_bytes(image)
-        configs = []
-        for source in source_configs:
-            config = temp / source.name
-            config.write_text(source.read_text(encoding="utf-8").replace(STOCK, PROGRAM), encoding="utf-8")
-            configs.extend(["--config", str(config)])
-        subprocess.run([str(args.compiler.resolve()), "--rom", str(rom), *configs,
-            "--output-prefix", "de14_", "--no-symbol-map", "--out", str(out / "definitive14")], check=True)
+    subprocess.run([str(args.compiler.resolve()), "--rom", str(args.rom.resolve()),
+        *[arg for config in source_configs for arg in ("--config", str(config))],
+        "--rom-ips", str(args.ips.resolve()), "--rom-ips-sha1", hashlib.sha1(patch).hexdigest(),
+        "--overlay-sha1", PROGRAM, "--output-prefix", "de14_", "--no-symbol-map",
+        "--out", str(out / "definitive14")], check=True)
+    outputs = [str(path.relative_to(out).as_posix())
+               for directory in (out, out / "definitive14")
+               for path in sorted(directory.iterdir())
+               if path.is_file() and path.suffix in (".cpp", ".c", ".h")]
+    stamp.write_text(json.dumps({"identity": identity, "outputs": outputs}, indent=2)
+                     + "\n", encoding="utf-8")
 
 if __name__ == "__main__":
     main()

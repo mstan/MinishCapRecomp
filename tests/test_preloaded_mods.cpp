@@ -165,6 +165,21 @@ int main(int argc, char** argv) {
         return fail("catalog exposed an unexpected package or feature count");
     }
 
+    bool fresh_adaptive = false;
+    for (std::size_t i = 0; i < provider->feature_count(provider->ctx); ++i) {
+        RecompLauncherCModFeature item{};
+        if (!provider->feature_get(provider->ctx, i, &item))
+            return fail("could not inspect fresh feature");
+        if (std::string(item.package_id) == "minish-cap.enhancement.adaptive-view") {
+            fresh_adaptive = item.enabled != 0;
+            if (!provider->feature_enable(provider->ctx, item.package_id, item.id, 0) ||
+                !provider->commit(provider->ctx, nullptr))
+                return fail("could not persist explicit native-view choice");
+        }
+    }
+    if (!fresh_adaptive)
+        return fail("fresh catalog did not enable adaptive widescreen");
+
     const std::string update_manifest =
         "format_version = 1\n"
         "id = \"minish-cap.enhancement.adaptive-view\"\n"
@@ -182,7 +197,7 @@ int main(int argc, char** argv) {
         "id = \"adaptive-view\"\n"
         "name = \"Adaptive Widescreen\"\n"
         "group = \"Display\"\n"
-        "default_enabled = false\n\n"
+        "default_enabled = true\n\n"
         "[[plugin]]\n"
         "feature = \"adaptive-view\"\n"
         "id = \"minish-cap.adaptive-view\"\n";
@@ -231,7 +246,7 @@ int main(int argc, char** argv) {
 #endif
     }
     if (!found_adaptive || feature.enabled) {
-        return fail("release catalog did not expose exactly disabled adaptive view");
+        return fail("package update replaced explicit native-view choice");
     }
 
     if (!found_definitive || definitive.enabled)

@@ -1,77 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
-project(MinishCapRecomp C CXX)
-
-set(CMAKE_C_STANDARD 11)
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-include(CTest)
-
-# Path to the platform core, consumed as a git submodule (junctioned locally
-# to the shared checkout). Override with -DGBARECOMP_ROOT=... for a different
-# layout (e.g. a sibling ../gbarecomp checkout).
-set(GBARECOMP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/gbarecomp"
-    CACHE PATH "Path to gbarecomp platform core (git submodule)")
-
-if(NOT EXISTS "${GBARECOMP_ROOT}/CMakeLists.txt")
-    message(FATAL_ERROR
-        "GBARECOMP_ROOT does not point to a gbarecomp checkout: ${GBARECOMP_ROOT}")
+project(MinishCapRecomp VERSION 0.0.13 LANGUAGES C CXX)
+set(GBARECOMP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/gbarecomp" CACHE PATH "Shared engine")
+include("${GBARECOMP_ROOT}/cmake/GbaGame.cmake")
+option(MINISH_ENABLE_ZELDA1_FOREIGN_WORLD "Build the existing developer-only Zelda 1 checkpoint" OFF)
+set(MINISH_DEFINITIVE14_IPS "" CACHE FILEPATH "Exact author USA Definitive Edition 1.4 IPS")
+if(NOT EXISTS "${MINISH_DEFINITIVE14_IPS}")
+    message(FATAL_ERROR "Supply MINISH_DEFINITIVE14_IPS with the exact author USA1.4 patch; see README.md")
 endif()
-
-# Expose recomp-ui's shared in-game model to the platform runtime. The game
-# still owns which capabilities it advertises through RunOptions.
-set(GBARECOMP_RUNTIME_UI_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/recomp-ui"
-    CACHE PATH "recomp-ui root used by the live GBA runtime adapter")
-set(RECOMP_UI_ROOT "${GBARECOMP_RUNTIME_UI_ROOT}"
-    CACHE PATH "Path to the shared recomp-ui checkout")
-
-# Minish Cap is the first GBA title to expose game-owned enhancements through
-# the package catalog. This also opens recomp-ui's otherwise inert Mods gate.
-set(GBARECOMP_ENABLE_MODS ON CACHE BOOL
-    "Enable Minish Cap's built-in mod catalog and GBA mod packages" FORCE)
-
-# Zelda 1 is an internal integration checkpoint, not a shipped Minish Cap
-# feature.  Keeping it out of the default target means an externally recreated
-# manifest cannot activate its plugin: the executable contains no Zelda 1
-# plugin or foreign-world runtime symbols unless a developer opts in here.
-option(MINISH_ENABLE_ZELDA1_FOREIGN_WORLD
-    "Build the developer-only Zelda 1 foreign-world checkpoint" OFF)
-
-# Pull in the platform core targets. This makes gbarecomp_runtime,
-# gbarecomp_debug, gbarecomp_armv4t available as link targets.
-add_subdirectory("${GBARECOMP_ROOT}" gbarecomp_build EXCLUDE_FROM_ALL)
-
-# ─────────────────────────────────────────────────────────────────────
-# verify_rom_hash — refuses to launch the game with an unknown ROM.
-# ─────────────────────────────────────────────────────────────────────
-add_executable(verify_rom_hash tools/verify_rom_hash/main.cpp)
-
-# ─────────────────────────────────────────────────────────────────────
-# import_tmc_symbols — pulls symbol + boundary data from a local
-# checkout of zeldaret/tmc into symbols/. The decomp source itself
-# never enters this repo.
-#
-# Implemented as a Python script (text scraping is awkward in C++);
-# run directly:
-#   python tools/import_tmc_symbols/import_tmc_symbols.py
-# ─────────────────────────────────────────────────────────────────────
-
-# ─────────────────────────────────────────────────────────────────────
-# The game links separate generated stock and exact DE1.4 native programs.
-# ROMs, the author patch, and generated sources remain local build inputs.
-# ─────────────────────────────────────────────────────────────────────
-if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/definitive14/de14_dispatch_table.cpp"
-   OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/definitive14/de14_rom_data.h")
-    message(FATAL_ERROR
-        "The separate Definitive Edition USA1.4 native program is missing. "
-        "Run tools/generate_definitive14.py with the current gba_recompile, "
-        "your original USA ROM and exact author USA1.4 IPS; see README.md.")
-endif()
-gbarecomp_collect_generated_sources(MINISH_GENERATED_SOURCES
-    DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/generated")
-file(GLOB MINISH_DE14_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/generated/definitive14/*.cpp")
-list(APPEND MINISH_GENERATED_SOURCES ${MINISH_DE14_SOURCES})
-
 set(MINISH_RUNTIME_SOURCES
     src/main.cpp
     src/game_config.cpp
@@ -80,7 +15,6 @@ set(MINISH_RUNTIME_SOURCES
     src/mods/minish_definitive14.cpp
     src/mods/minish_definitive14_patch.cpp
     src/mods/minish_diagnostics.cpp
-    ${MINISH_GENERATED_SOURCES}
 )
 
 if(MINISH_ENABLE_ZELDA1_FOREIGN_WORLD)
@@ -106,89 +40,46 @@ if(MINISH_ENABLE_ZELDA1_FOREIGN_WORLD)
     )
 endif()
 
-add_executable(MinishCapRecomp ${MINISH_RUNTIME_SOURCES})
-
-target_include_directories(MinishCapRecomp PRIVATE
-    "${GBARECOMP_ROOT}/src/armv4t"
-    "${GBARECOMP_ROOT}/src/gba"
-    "${GBARECOMP_ROOT}/src/runtime"
-    "${GBARECOMP_ROOT}/src/debug"
-    src
-    "${CMAKE_CURRENT_SOURCE_DIR}/generated/definitive14"
-)
-
-gbarecomp_target_runtime(MinishCapRecomp)
-
-target_compile_definitions(MinishCapRecomp PRIVATE
-    GBARECOMP_DEFAULT_DEBUG_PORT=19842
-    GBARECOMP_WINDOW_TITLE="MinishCapRecomp"
-    GBARECOMP_DEFAULT_GAME_CONFIG="game.toml"
-)
-
-# ─────────────────────────────────────────────────────────────────────
-# recomp-ui pre-boot launcher (Dear ImGui), consumed as a git submodule
-# (junctioned locally to the shared checkout). Isolated in its own
-# static lib so recomp-ui's sources + RECOMP_LAUNCHER define never
-# touch the giant generated/*.c TU flags — only main.cpp (gated on
-# GBAGAME_RECOMP_UI) and launcher_boot.cpp know the launcher exists.
-# ─────────────────────────────────────────────────────────────────────
-option(GBAGAME_RECOMP_UI "Build the recomp-ui pre-boot launcher" ON)
-if(GBAGAME_RECOMP_UI)
-    include(${RECOMP_UI_ROOT}/recomp_ui.cmake)
-    add_library(game_launcher_ui STATIC src/game_launcher_boot.cpp)
-    target_include_directories(game_launcher_ui PRIVATE
-        "${GBARECOMP_ROOT}/src/runtime"   # launcher_seam.h + runtime.h
-        "${GBARECOMP_ROOT}/src/gba"
-        src
-    )
-    target_compile_definitions(game_launcher_ui PRIVATE
-        GBARECOMP_ENABLE_MODS=1)
-    # sources, includes, RECOMP_LAUNCHER, asset staging
-    recomp_target_launcher_ui(game_launcher_ui
-        CONSOLE gba
-        BOXART ${CMAKE_CURRENT_SOURCE_DIR}/recomp/launcher/boxart.tga)
-    find_package(SDL2 REQUIRED)
-    target_link_libraries(game_launcher_ui PUBLIC SDL2::SDL2)
-    if(WIN32)
-        target_link_libraries(game_launcher_ui PUBLIC opengl32)
-    endif()
-    target_link_libraries(MinishCapRecomp PRIVATE game_launcher_ui)
-    set_property(SOURCE src/main.cpp APPEND PROPERTY COMPILE_DEFINITIONS GBAGAME_RECOMP_UI)
+if(ANDROID)
+    set(MINISH_TARGET main)
+    set(_runtime_config variants/minish_cap/game.toml)
+else()
+    set(MINISH_TARGET MinishCapRecomp)
+    set(_runtime_config game.toml)
 endif()
+gbarecomp_add_game(${MINISH_TARGET}
+    CONFIG game.toml RUNTIME_CONFIG "${_runtime_config}"
+    DEBUG_PORT 19842 WINDOW_TITLE "MinishCapRecomp"
+    BOXART recomp/launcher/boxart.tga
+    GENERATOR_SCRIPT tools/generate_definitive14.py
+    GENERATOR_ARGS --ips "${MINISH_DEFINITIVE14_IPS}"
+    GENERATOR_DEPENDS "${MINISH_DEFINITIVE14_IPS}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/symbols/minishcap.toml"
+        "${CMAKE_CURRENT_SOURCE_DIR}/symbols/minishcap_reviewed.toml"
+    EXTRA_GENERATED_DIRS definitive14
+    DEFINITIONS MINISH_ENABLE_ZELDA1_FOREIGN_WORLD=$<BOOL:${MINISH_ENABLE_ZELDA1_FOREIGN_WORLD}>
+    SOURCES ${MINISH_RUNTIME_SOURCES})
+get_target_property(_minish_generated ${MINISH_TARGET} GBARECOMP_GENERATED_DIR)
 
-# Ship the game-owned feature catalog beside normal executables.
-# User-installed .gbamod archives join this same catalog.
-# The Zelda checkpoint manifest lives outside this catalog and is staged only
-# by a developer build that also contains the corresponding plugin.
+# The optional checkpoint keeps its own authored hooks and catalog.
 set(MINISH_PRELOADED_MODS "${CMAKE_CURRENT_SOURCE_DIR}/mods/preloaded")
-set(MINISH_ZELDA1_DEVELOPER_MODS
-    "${CMAKE_CURRENT_SOURCE_DIR}/mods/developer/zelda1-foreign-world")
-if(EXISTS "${MINISH_PRELOADED_MODS}/packages")
-    add_custom_command(TARGET MinishCapRecomp POST_BUILD
-        # A developer may reuse one build directory after switching the hidden
-        # checkpoint OFF. Remove only this known package so the normal catalog
-        # cannot retain a stale, unusable Zelda entry.
-        COMMAND ${CMAKE_COMMAND} -E remove_directory
-            "$<TARGET_FILE_DIR:MinishCapRecomp>/mods/packages/minish-cap.foreign-world.zelda1"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${MINISH_PRELOADED_MODS}"
-            "$<TARGET_FILE_DIR:MinishCapRecomp>/mods"
-        COMMENT "Preloading the Minish Cap mod catalog")
-endif()
+set(MINISH_ZELDA1_DEVELOPER_MODS "${CMAKE_CURRENT_SOURCE_DIR}/mods/developer/zelda1-foreign-world")
+add_custom_command(TARGET ${MINISH_TARGET} POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E remove_directory
+        "$<TARGET_FILE_DIR:${MINISH_TARGET}>/mods/packages/minish-cap.foreign-world.zelda1")
 if(MINISH_ENABLE_ZELDA1_FOREIGN_WORLD)
-    add_custom_command(TARGET MinishCapRecomp POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${MINISH_ZELDA1_DEVELOPER_MODS}"
-            "$<TARGET_FILE_DIR:MinishCapRecomp>/mods"
-        COMMENT "Staging the developer-only Zelda 1 checkpoint catalog")
+    add_custom_command(TARGET ${MINISH_TARGET} POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${MINISH_ZELDA1_DEVELOPER_MODS}"
+            "$<TARGET_FILE_DIR:${MINISH_TARGET}>/mods")
 endif()
 
+include(CTest)
 if(BUILD_TESTING)
     add_executable(minish_definitive14_patch_test
         tests/test_definitive14_patch.cpp src/mods/minish_definitive14_patch.cpp
         "${GBARECOMP_ROOT}/src/gba/sha1.cpp")
     target_include_directories(minish_definitive14_patch_test PRIVATE src "${GBARECOMP_ROOT}/src/gba"
-        "${CMAKE_CURRENT_SOURCE_DIR}/generated/definitive14")
+        "${_minish_generated}/definitive14")
     add_library(minish_foreign_world_core STATIC
         src/foreign_worlds/foreign_world.cpp)
     target_include_directories(minish_foreign_world_core PUBLIC src)
@@ -424,5 +315,3 @@ if(BUILD_TESTING)
         endif()
     endif()
 endif()
-
-gbarecomp_target_link_host_stack(MinishCapRecomp PRIVATE 16777216)
