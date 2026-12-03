@@ -57,10 +57,12 @@ Save chip: EEPROM. (Other regions can be added by checksum in `config/<region>.t
 
 ## Definitive Edition 1.4 mod
 
-**Definitive Edition 1.4 by Zeldafangirl** is built in as an optional native
+**Definitive Edition 1.4 by Zeldafangirl** is available as an optional native
 mod, disabled by default. Select your original USA cartridge, open **Mods**,
-enable **Definitive Edition 1.4**, and press **Play**. No IPS file or patched
-cartridge is needed. Turn the mod off to play the original game.
+enable **Definitive Edition 1.4**, and select the author's original
+`MinishCapDefinitiveEdition_USA1.4.ips` when prompted. The launcher remembers
+the validated file. Press **Play** to use it, or turn the mod off to play the
+original game. The original cartridge file stays unchanged.
 
 The original enhancement is credited to Zeldafangirl:
 [Definitive Edition release](https://www.romhacking.net/hacks/9976/).
@@ -277,8 +279,9 @@ cd MinishCapRecomp
 **2. Supply your ROM** at `roms/minishcap_usa.gba` (SHA-1 above), the normal
 GBA BIOS, and the exact author USA1.4 IPS as a developer input. The generator
 verifies IPS SHA-256 `c96b61dff8563d4b9e1fe5730c985f1523aca57f89a6f0a4655b11313c6c24b2`.
-Players do not need that file. Inputs and generated
-code are local build data and must not be committed.
+Players also supply that same IPS through the Mods page when enabling the
+mod. The release contains its compiled native program, without patch data.
+Inputs and generated code are local build data and must not be committed.
 
 **3. Recompile + build.** The shared builder uses the committed `symbols/`
 map, generates both native programs in the build tree, and builds the quick HLE

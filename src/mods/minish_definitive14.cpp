@@ -6,6 +6,7 @@ extern "C" const RuntimeNativeProgram de14_kNativeProgram;
 namespace {
 bool enabled = false;
 bool prepared = false;
+std::string preparation_error;
 void reset_definitive() { enabled = false; prepared = false; }
 void activate_definitive() { enabled = true; }
 const gbarecomp::ModNativeProgramProfile profiles[] = {
@@ -16,7 +17,14 @@ gbarecomp::ModRomDataResult prepare(std::uint8_t* data, std::size_t size, const 
     using gbarecomp::ModRomDataResult;
     prepared = false;
     if (!enabled) return ModRomDataResult::Unchanged;
-    prepared = minish::prepare_definitive14_image(data, size, error);
+    std::vector<std::uint8_t> ips;
+    if (!gbarecomp::mod_runtime_read_required_asset(
+            "minish-cap.gameplay.definitive-edition", "definitive14-ips",
+            &ips, &preparation_error)) {
+        if (error) *error = preparation_error.c_str();
+        return ModRomDataResult::Failed;
+    }
+    prepared = minish::prepare_definitive14_image(data, size, ips, error);
     return prepared ? ModRomDataResult::PreparedNativeProgram : ModRomDataResult::Failed;
 }
 GBA_MOD_CONSTRUCTOR(register_definitive14) {

@@ -59,8 +59,6 @@ gbarecomp_add_game(${MINISH_TARGET}
     EXTRA_GENERATED_DIRS definitive14
     DEFINITIONS MINISH_ENABLE_ZELDA1_FOREIGN_WORLD=$<BOOL:${MINISH_ENABLE_ZELDA1_FOREIGN_WORLD}>
     SOURCES ${MINISH_RUNTIME_SOURCES})
-get_target_property(_minish_generated ${MINISH_TARGET} GBARECOMP_GENERATED_DIR)
-
 # The optional checkpoint keeps its own authored hooks and catalog.
 set(MINISH_PRELOADED_MODS "${CMAKE_CURRENT_SOURCE_DIR}/mods/preloaded")
 set(MINISH_ZELDA1_DEVELOPER_MODS "${CMAKE_CURRENT_SOURCE_DIR}/mods/developer/zelda1-foreign-world")
@@ -79,7 +77,7 @@ if(BUILD_TESTING)
         tests/test_definitive14_patch.cpp src/mods/minish_definitive14_patch.cpp
         "${GBARECOMP_ROOT}/src/gba/sha1.cpp")
     target_include_directories(minish_definitive14_patch_test PRIVATE src "${GBARECOMP_ROOT}/src/gba"
-        "${_minish_generated}/definitive14")
+        "${GBARECOMP_ROOT}/src/runtime")
     add_library(minish_foreign_world_core STATIC
         src/foreign_worlds/foreign_world.cpp)
     target_include_directories(minish_foreign_world_core PUBLIC src)

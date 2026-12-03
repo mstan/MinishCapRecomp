@@ -1,11 +1,12 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 namespace gbarecomp { struct RunOptions; }
 namespace minish {
 void configure_definitive14(gbarecomp::RunOptions& options);
 bool definitive14_active();
-// Prepare the built-in native mod from the exact original USA cartridge.
+// Prepare the native mod from the original cartridge and player-supplied IPS.
 bool prepare_definitive14_image(std::uint8_t* image, std::size_t image_size,
-    const char** error);
+    const std::vector<std::uint8_t>& ips, const char** error);
 }
