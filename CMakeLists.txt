@@ -3,10 +3,8 @@ project(MinishCapRecomp VERSION 0.0.13 LANGUAGES C CXX)
 set(GBARECOMP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/gbarecomp" CACHE PATH "Shared engine")
 include("${GBARECOMP_ROOT}/cmake/GbaGame.cmake")
 option(MINISH_ENABLE_ZELDA1_FOREIGN_WORLD "Build the existing developer-only Zelda 1 checkpoint" OFF)
-set(MINISH_DEFINITIVE14_IPS "" CACHE FILEPATH "Exact author USA Definitive Edition 1.4 IPS")
-if(NOT EXISTS "${MINISH_DEFINITIVE14_IPS}")
-    message(FATAL_ERROR "Supply MINISH_DEFINITIVE14_IPS with the exact author USA1.4 patch; see README.md")
-endif()
+set(MINISH_DEFINITIVE14_IPS
+    "${CMAKE_CURRENT_SOURCE_DIR}/patches/definitive14/MinishCapDefinitiveEdition_USA1.4.ips")
 set(MINISH_RUNTIME_SOURCES
     src/main.cpp
     src/game_config.cpp
@@ -52,7 +50,6 @@ gbarecomp_add_game(${MINISH_TARGET}
     DEBUG_PORT 19842 WINDOW_TITLE "MinishCapRecomp"
     BOXART recomp/launcher/boxart.tga
     GENERATOR_SCRIPT tools/generate_definitive14.py
-    GENERATOR_ARGS --ips "${MINISH_DEFINITIVE14_IPS}"
     GENERATOR_DEPENDS "${MINISH_DEFINITIVE14_IPS}"
         "${CMAKE_CURRENT_SOURCE_DIR}/symbols/minishcap.toml"
         "${CMAKE_CURRENT_SOURCE_DIR}/symbols/minishcap_reviewed.toml"

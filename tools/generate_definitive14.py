@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Generate stock + the exact separately supplied USA Definitive Edition 1.4.
+"""Generate stock + the bundled original USA Definitive Edition 1.4.
 
-This developer build step accepts only the supported original ROM and author
-patch. Runtime players select the original cartridge and the same exact IPS
-through the Mods required-input picker. Neither original input is changed.
+This developer build step accepts only the supported original ROM and uses
+the unchanged author patch committed with this title. Runtime players select
+the original cartridge only. Neither original input is changed.
 Only native program sources are generated; the Definitive Edition overlay is
 compiled directly from memory.
 """
@@ -21,19 +21,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compiler", type=Path, required=True)
     parser.add_argument("--rom", type=Path, required=True)
-    parser.add_argument("--ips", type=Path, required=True)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
+    patch_path = root / "patches/definitive14/MinishCapDefinitiveEdition_USA1.4.ips"
     out = (args.out or root / "build/generated").resolve()
     original = args.rom.read_bytes()
-    patch = args.ips.read_bytes()
+    patch = patch_path.read_bytes()
     if len(original) != 0x1000000 or hashlib.sha1(original).hexdigest() != STOCK:
         parser.error("Expected the supported original USA cartridge")
     if len(patch) != 26644 or hashlib.sha256(patch).hexdigest() != PATCH:
         parser.error("Expected the exact Definitive Edition USA 1.4 IPS")
     # Remove the obsolete runtime-data header from older generated trees. The
-    # runtime now reads this data only from the player's selected original IPS.
+    # runtime now reads this data only from the bundled original author IPS.
     (out / "definitive14/de14_rom_data.h").unlink(missing_ok=True)
     source_configs = [root / "symbols/minishcap.toml", root / "symbols/minishcap_reviewed.toml"]
     inputs = [args.compiler.resolve(), Path(__file__).resolve(), *source_configs]
@@ -54,7 +54,7 @@ def main():
         "--out", str(out)], check=True)
     subprocess.run([str(args.compiler.resolve()), "--rom", str(args.rom.resolve()),
         *[arg for config in source_configs for arg in ("--config", str(config))],
-        "--rom-ips", str(args.ips.resolve()), "--rom-ips-sha1", hashlib.sha1(patch).hexdigest(),
+        "--rom-ips", str(patch_path), "--rom-ips-sha1", hashlib.sha1(patch).hexdigest(),
         "--overlay-sha1", PROGRAM, "--output-prefix", "de14_", "--no-symbol-map",
         "--out", str(out / "definitive14")], check=True)
     outputs = [str(path.relative_to(out).as_posix())

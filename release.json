@@ -12,13 +12,11 @@
     "usa": {
       "config": "game.toml",
       "generated": "generated",
-      "rom_sha1": "b4bd50e4131b027c334547b4524e2dbbd4227130",
-      "generation_inputs": {
-        "definitive14_ips": "MINISH_DEFINITIVE14_IPS"
-      }
+      "rom_sha1": "b4bd50e4131b027c334547b4524e2dbbd4227130"
     }
   },
   "runtime_files": [
-    "config"
+    "config",
+    "patches/definitive14"
   ]
 }

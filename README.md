@@ -59,15 +59,17 @@ Save chip: EEPROM. (Other regions can be added by checksum in `config/<region>.t
 
 **Definitive Edition 1.4 by Zeldafangirl** is available as an optional native
 mod, disabled by default. Select your original USA cartridge, open **Mods**,
-enable **Definitive Edition 1.4**, and select the author's original
-`MinishCapDefinitiveEdition_USA1.4.ips` when prompted. The launcher remembers
-the validated file. Press **Play** to use it, or turn the mod off to play the
+enable **Definitive Edition 1.4**, and press **Play**. The original USA 1.4
+patch is included and loaded automatically. Turn the mod off to play the
 original game. The original cartridge file stays unchanged.
 
 The original enhancement is credited to Zeldafangirl:
 [Definitive Edition release](https://www.romhacking.net/hacks/9976/).
 This integration supports its USA 1.4 version; arbitrary patches and prepatched
 cartridges are not accepted.
+The unchanged patch and author notice ship in `patches/definitive14/`;
+see [the notice](patches/definitive14/NOTICE.md) and
+[release notes](docs/RELEASE_NOTES.md) for credits.
 
 The complete patch includes quick-item wheels, difficulty options, expanded
 wallets and the four-digit rupee display, and its other gameplay adjustments.
@@ -129,8 +131,7 @@ inputs used by the desktop build:
 cd android
 .\gradlew.bat assembleRelease -PgbaAbis=arm64-v8a -PgbaNativeJobs=1 `
   -PgbaRom=/path/to/minishcap_usa.gba -PgbaBios=/path/to/gba_bios.bin `
-  -PgbaRecompiler=/path/to/gba_recompile.exe `
-  -PminishDefinitive14Ips=/path/to/MinishCapDefinitiveEdition_USA1.4.ips
+  -PgbaRecompiler=/path/to/gba_recompile.exe
 ```
 
 The existing `gbarecompRoot` and `recompUiRoot` Gradle properties can select
@@ -276,12 +277,13 @@ git clone --recursive https://github.com/mstan/MinishCapRecomp.git
 cd MinishCapRecomp
 ```
 
-**2. Supply your ROM** at `roms/minishcap_usa.gba` (SHA-1 above), the normal
-GBA BIOS, and the exact author USA1.4 IPS as a developer input. The generator
-verifies IPS SHA-256 `c96b61dff8563d4b9e1fe5730c985f1523aca57f89a6f0a4655b11313c6c24b2`.
-Players also supply that same IPS through the Mods page when enabling the
-mod. The release contains its compiled native program, without patch data.
-Inputs and generated code are local build data and must not be committed.
+**2. Supply your ROM** at `roms/minishcap_usa.gba` (SHA-1 above) and the normal
+GBA BIOS. Zeldafangirl's unchanged USA 1.4 IPS is committed in
+`patches/definitive14/` with the original author notice and is used automatically
+for generation and runtime. The generator verifies its SHA-256
+`c96b61dff8563d4b9e1fe5730c985f1523aca57f89a6f0a4655b11313c6c24b2`.
+ROMs, BIOS images and generated code remain local build data and must not be
+committed.
 
 **3. Recompile + build.** The shared builder uses the committed `symbols/`
 map, generates both native programs in the build tree, and builds the quick HLE
@@ -290,7 +292,6 @@ profile:
 ```powershell
 python gbarecomp/tools/consumer_build.py --project-root . `
   --rom roms/minishcap_usa.gba --bios path/to/gba_bios.bin `
-  --generation-input definitive14_ips=patches/MinishCapDefinitiveEdition_USA1.4.ips `
   --build-dir build --profile quick
 ```
 
@@ -323,8 +324,9 @@ components retain their own licenses.
 
 ## Legal
 
-This project contains **no copyrighted ROM data, no Nintendo BIOS, and no decomp
-source** — only original recompiler/runtime code and symbol metadata. **You must
+This project includes original recompiler/runtime code, symbol metadata and
+Zeldafangirl's Definitive Edition patch with its author notice. It contains
+**no retail cartridge image, Nintendo BIOS or decomp source**. **You must
 supply your own legally-dumped ROM** (and BIOS, where the runtime requires one).
 The Legend of Zelda and The Minish Cap are trademarks of Nintendo; this project is
 an unaffiliated, non-commercial preservation and research effort.

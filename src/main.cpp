@@ -38,10 +38,15 @@ void configure_game(gbarecomp::RunOptions& opts, bool mobile) {
     // Save: game.toml [save] has no explicit path — the runtime derives
     // <rom>.sav, and the launcher seam shows the same derivation.
 }
+int prepare_game_arguments(std::vector<std::string>& args,
+                           gbarecomp::RunOptions&, bool) {
+    minish::set_definitive14_executable(args.empty() ? nullptr : args.front().c_str());
+    return -1;
+}
 }  // namespace
 
 namespace gbarecomp {
 GameEntry game_entry() {
-    return {configure_game, nullptr};
+    return {configure_game, prepare_game_arguments};
 }
 }  // namespace gbarecomp

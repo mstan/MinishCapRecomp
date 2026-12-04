@@ -3,8 +3,8 @@ id = "minish-cap.gameplay.definitive-edition"
 version = "1.4.0"
 name = "Minish Cap Definitive Edition 1.4"
 author = "Zeldafangirl (Definitive Edition); mstan (native integration)"
-description = "Native adaptation of Zeldafangirl's Definitive Edition 1.4. Select your original USA cartridge and the exact author IPS when enabling this mod."
-license = "MIT (native integration)"
+description = "Native adaptation of Zeldafangirl's Definitive Edition 1.4, with the original author patch included. Enable with your original USA cartridge."
+license = "Native integration: MIT; bundled author patch: see patches/definitive14/NOTICE.md"
 resolver = "declarative"
 save_compatibility = "isolated"
 
@@ -22,12 +22,3 @@ default_enabled = false
 [[plugin]]
 feature = "definitive-edition"
 id = "minish-cap.definitive-edition-1-4"
-
-[[asset]]
-feature = "definitive-edition"
-id = "definitive14-ips"
-name = "Definitive Edition 1.4 USA IPS"
-sha1 = "1778b00b1595f46cd7cb146e952352e3b6bbd818"
-size = 26644
-extensions = ["ips"]
-purpose = "Supplies the runtime data for this optional mod. Your original cartridge stays unchanged."
