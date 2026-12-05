@@ -4,7 +4,7 @@ version = "1.4.0"
 name = "Minish Cap Definitive Edition 1.4"
 author = "Zeldafangirl (Definitive Edition); mstan (native integration)"
 description = "Native adaptation of Zeldafangirl's Definitive Edition 1.4, with the original author patch included. Enable with your original USA cartridge."
-license = "Native integration: MIT; bundled author patch: see patches/definitive14/NOTICE.md"
+license = "Native integration: see LICENSE; bundled author patch: see patches/definitive14/NOTICE.md"
 resolver = "declarative"
 save_compatibility = "isolated"
 

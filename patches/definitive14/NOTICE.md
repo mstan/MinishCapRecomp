@@ -11,5 +11,5 @@ original `MinishCapDefinitiveEdition_1.4_IPS.7z` distribution.
 
 The author's original notice, features and update notes are preserved in
 `AUTHOR_README.txt`. That distribution supplies no separate license text.
-The patch remains the author's work; the native integration's MIT license
+The patch remains the author's work; this project's license (`LICENSE`)
 does not apply to the patch. The original retail cartridge is not included.

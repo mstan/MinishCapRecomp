@@ -21,7 +21,7 @@ ext.gbaGame = [
     biosRequired  : true,
     // Configuration changes stay in the existing shared resizable Activity.
     orientation   : "any",
-    payloadVersion: "1",
+    payloadVersion: "2",
     variant       : "minish_cap",
     gameToml      : new File(rootDir, "game_android.toml"),
     gameRoot      : gameRoot,
