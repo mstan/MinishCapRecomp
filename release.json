@@ -1,0 +1,22 @@
+{
+  "version": "0.0.13",
+  "name": "The Legend of Zelda: The Minish Cap",
+  "target": "MinishCapRecomp",
+  "repository": "mstan/MinishCapRecomp",
+  "default_variant": "usa",
+  "package": null,
+  "docs": "docs",
+  "launcher": "recomp/launcher",
+  "artwork": "recomp/launcher/boxart.tga",
+  "variants": {
+    "usa": {
+      "config": "game.toml",
+      "generated": "generated",
+      "rom_sha1": "b4bd50e4131b027c334547b4524e2dbbd4227130"
+    }
+  },
+  "runtime_files": [
+    "config",
+    "patches/definitive14"
+  ]
+}

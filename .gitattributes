@@ -1,0 +1,2 @@
+patches/definitive14/*.ips -text
+patches/definitive14/AUTHOR_README.txt -text whitespace=cr-at-eol

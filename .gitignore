@@ -144,6 +144,18 @@ symbols/*_sections.txt
 variants/*/symbols/*_syms.txt
 variants/*/symbols/*_sections.txt
 
-# Exact optional-profile inputs and generated derivative code stay local.
-/patches/
+# Ship the original credited Definitive Edition patch; other inputs stay local.
+/patches/*
+!/patches/definitive14/
 /generated/definitive14/
+# Local Android builds, devices and signing material.
+android/.gradle/
+android/.cxx/
+android/app/.cxx/
+android/app/build/
+android/build/
+android/local.properties
+android/signing.local.properties
+*.apk
+*.jks
+*.keystore

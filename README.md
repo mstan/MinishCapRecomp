@@ -57,15 +57,19 @@ Save chip: EEPROM. (Other regions can be added by checksum in `config/<region>.t
 
 ## Definitive Edition 1.4 mod
 
-**Definitive Edition 1.4 by Zeldafangirl** is built in as an optional native
+**Definitive Edition 1.4 by Zeldafangirl** is available as an optional native
 mod, disabled by default. Select your original USA cartridge, open **Mods**,
-enable **Definitive Edition 1.4**, and press **Play**. No IPS file or patched
-cartridge is needed. Turn the mod off to play the original game.
+enable **Definitive Edition 1.4**, and press **Play**. The original USA 1.4
+patch is included and loaded automatically. Turn the mod off to play the
+original game. The original cartridge file stays unchanged.
 
 The original enhancement is credited to Zeldafangirl:
 [Definitive Edition release](https://www.romhacking.net/hacks/9976/).
 This integration supports its USA 1.4 version; arbitrary patches and prepatched
 cartridges are not accepted.
+The unchanged patch and author notice ship in `patches/definitive14/`;
+see [the notice](patches/definitive14/NOTICE.md) and
+[release notes](docs/RELEASE_NOTES.md) for credits.
 
 The complete patch includes quick-item wheels, difficulty options, expanded
 wallets and the four-digit rupee display, and its other gameplay adjustments.
@@ -95,6 +99,44 @@ local unless you choose to share them.
    path is cached next to the exe for future launches.
 4. Play. Early on you may briefly see the interpreter warm up new code paths; once
    warmed (and cached), they run native.
+
+## Experimental Android build
+
+The Android target builds an ARM64 APK for Android 9 or newer. Supply the USA
+ROM listed above and a GBA BIOS through the setup screen; neither is bundled.
+The application keeps its imported inputs, EEPROM save and settings in its own
+private storage.
+
+Adaptive view starts enabled on a fresh profile and follows portrait, landscape
+and square surfaces. Existing explicit mod choices are preserved. The expanded
+view is capped at 480 by 384 logical pixels; the original game's 160-line timing
+and physics remain unchanged. Authored room terrain continues into the margins,
+and HUD elements follow the display edges. Areas beyond a finite room have no
+invented terrain. Disable Adaptive Widescreen to retain the original 240 by 160
+view.
+
+This is an experimental port. Android emulator checks cover representative native
+gameplay, EEPROM saving, current-build snapshots, terrain/HUD rendering and surface
+resizing. Separate actors in the added margins, physical Fold behavior, touch,
+audio output and device performance still require qualification. ARM64 execution
+through an emulator's translation layer does not establish physical-device speed.
+
+To build, initialize the pinned submodules and use the shared engine's runnable
+host recompiler. The title CMake entry generates both original and Definitive
+Edition programs, including the reviewed copied IWRAM sprite metadata. With
+JDK 17, Android SDK 35 and NDK 27.1.12297006 installed, supply the same original
+inputs used by the desktop build:
+
+```powershell
+cd android
+.\gradlew.bat assembleRelease -PgbaAbis=arm64-v8a -PgbaNativeJobs=1 `
+  -PgbaRom=/path/to/minishcap_usa.gba -PgbaBios=/path/to/gba_bios.bin `
+  -PgbaRecompiler=/path/to/gba_recompile.exe
+```
+
+The existing `gbarecompRoot` and `recompUiRoot` Gradle properties can select
+separate engine/UI checkouts. Configure release signing locally as described by
+the shared Android build; signing keys and local SDK paths stay untracked.
 
 ## Controls
 
@@ -228,38 +270,42 @@ emitter gaps that close over time. Self-improvement is on by default; set
 toolchain (`gcc`/`g++`), CMake 3.16+, Ninja, and SDL2 (mingw64 package). Builds
 are invoked from PowerShell with the mingw64 toolchain on `PATH`.
 
-**1. Clone this repo next to `gbarecomp`** (it builds against the sibling engine
-checkout with the native-program profile support used by this title):
+**1. Clone with the pinned engine and UI:**
 
 ```
-git clone https://github.com/mstan/gbarecomp.git
-git clone https://github.com/mstan/MinishCapRecomp.git
+git clone --recursive https://github.com/mstan/MinishCapRecomp.git
 cd MinishCapRecomp
 ```
 
-**2. Supply your ROM** at `roms/minishcap_usa.gba` (SHA-1 above), the normal
-GBA BIOS, and the exact author USA1.4 IPS as a developer input. The generator
-verifies IPS SHA-256 `c96b61dff8563d4b9e1fe5730c985f1523aca57f89a6f0a4655b11313c6c24b2`.
-Players do not need that file. Inputs and generated
-code are local build data and must not be committed.
+**2. Supply your ROM** at `roms/minishcap_usa.gba` (SHA-1 above) and the normal
+GBA BIOS. Zeldafangirl's unchanged USA 1.4 IPS is committed in
+`patches/definitive14/` with the original author notice and is used automatically
+for generation and runtime. The generator verifies its SHA-256
+`c96b61dff8563d4b9e1fe5730c985f1523aca57f89a6f0a4655b11313c6c24b2`.
+ROMs, BIOS images and generated code remain local build data and must not be
+committed.
 
-**3. Recompile + build.** The committed `symbols/` map is the importer output, so
-you can regenerate the C and build directly:
+**3. Recompile + build.** The shared builder uses the committed `symbols/`
+map, generates both native programs in the build tree, and builds the quick HLE
+profile:
 
+```powershell
+python gbarecomp/tools/consumer_build.py --project-root . `
+  --rom roms/minishcap_usa.gba --bios path/to/gba_bios.bin `
+  --build-dir build --profile quick
 ```
-# from PowerShell, mingw64 on PATH
-python tools/generate_definitive14.py --compiler ../gbarecomp/build/gba_recompile.exe --rom roms/minishcap_usa.gba --ips patches/MinishCapDefinitiveEdition_USA1.4.ips
-cmake -S . -B build -G Ninja -DGBARECOMP_ROOT=../gbarecomp
-cmake --build build --target MinishCapRecomp
-```
 
-(`gba_recompile` is built from the `gbarecomp` checkout; see that repo's README.)
 The helper verifies both exact inputs, generates the original program plus a
 separately prefixed complete Definitive Edition program, and includes the
-reviewed copied-code metadata. It leaves the original ROM unchanged. The
-recompiler emits deterministic parallel translation units; current gbarecomp
-also rejects the retired monolithic `recompiled.cpp` output. Compilation links
-both programs so the mod can be selected without rebuilding.
+reviewed copied-code metadata. The original file remains the recompiler input;
+the engine validates the IPS and applies it only to the loaded in-memory image.
+No patched cartridge or rewritten identity config is written to disk.
+Compilation links both programs so the mod can be selected without rebuilding.
+
+To package a release, use a separate release build directory and append
+`--profile release --package --version X.Y.Z` to the same command (replace
+`X.Y.Z` with the intended version). The shared guard rejects quick, LLE or
+diagnostics-enabled packaging inputs.
 
 ## License
 
@@ -278,8 +324,9 @@ components retain their own licenses.
 
 ## Legal
 
-This project contains **no copyrighted ROM data, no Nintendo BIOS, and no decomp
-source** — only original recompiler/runtime code and symbol metadata. **You must
+This project includes original recompiler/runtime code, symbol metadata and
+Zeldafangirl's Definitive Edition patch with its author notice. It contains
+**no retail cartridge image, Nintendo BIOS or decomp source**. **You must
 supply your own legally-dumped ROM** (and BIOS, where the runtime requires one).
 The Legend of Zelda and The Minish Cap are trademarks of Nintendo; this project is
 an unaffiliated, non-commercial preservation and research effort.

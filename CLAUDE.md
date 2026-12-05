@@ -26,7 +26,7 @@ first game function, title screen) resume.
 ## Game-specific rules
 
 1. **The decomp is a reference, not an oracle.** `zeldaret/tmc` is
-   imported through `tools/import_tmc_symbols/` and only its symbol
+   imported through `tools/decomp/import-symbols.sh` and only its symbol
    names, function boundaries, asset labels, and ROM-layout
    annotations enter this project. The decomp's C source code, its
    PC-port runner, its renderer/audio/input shims — none of these

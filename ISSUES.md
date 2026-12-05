@@ -1081,7 +1081,7 @@ crash on the path out of the house through the right door.
   spin by `step` wall-clock timeout (the single-threaded server blocks for
   the spin's duration), or (c) `--inspect` arms `break_pc` at the walker
   and dumps the M4A struct at the song-start park. Fast dev repro:
-  `python tools/repro_hang.py --state roms/minishcap_usa.state3 --hold up`
+  The historical local helper has been retired.
   → `state3` is the overworld; holding Up scrolls a screen → song-start →
   **HANG at frame 46.** `--inspect` parks at `0x08004286` frame 46 with
   `sel@12(songidx)=0, f58=0, f59=0, cmdptr@5c=0x00000004, flags@0=0x10`,
@@ -1288,7 +1288,7 @@ crash on the path out of the house through the right door.
   (see `gbarecomp/TCP.md`), and host-window nine slots —
   **F1..F9** load slot 1..9, **Shift+F1..F9** save slot 1..9,
   each backed by a `<rom>.stateN` file.
-- **Verification:** `MinishCapRecomp/tools/savestate_roundtrip.py`
+- **Verification:** historical current-build save/load verification
   proves four properties against the runtime as its own oracle:
   (1) restore fidelity, (2) deterministic replay from a restored
   point, (3) byte-identical save→load→save, (4) the gate cleanly

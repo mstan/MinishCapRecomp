@@ -8,8 +8,8 @@ truth" must stay sharp.
 
 | Item                          | How it enters this repo                          | Treat as |
 |-------------------------------|--------------------------------------------------|----------|
-| Function names / addresses    | `tools/import_tmc_symbols/` → TSV                | Reference |
-| Function boundaries            | `tools/import_tmc_symbols/` → TSV                | Reference |
+| Function names / addresses    | `tools/decomp/import-symbols.sh` → TSV                | Reference |
+| Function boundaries            | `tools/decomp/import-symbols.sh` → TSV                | Reference |
 | Section / ROM-layout notes    | Free-form notes in `docs/MINISH_CAP_NOTES.md`    | Reference |
 | Decompiled C source            | **Never read or copied**                         | — |
 | PC-port renderer / audio / input | **Never read or copied**                       | — |

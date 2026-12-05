@@ -21,7 +21,7 @@ masquerading as a hardware quirk — keep digging.
 
 ## Symbol map landmarks
 
-(filled in once `import_tmc_symbols` is wired)
+Reviewed symbol facts are in `symbols/`; `tools/decomp/import-symbols.sh` uses the shared engine importer.
 
 Known landmarks we'll want to cross-reference during boot:
 
