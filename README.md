@@ -48,9 +48,9 @@ redistributed**; you supply your own legally-dumped copy.
 
 ## ROM
 
-| Target            | Game                                  | ROM (USA) | SHA-1                                      | Debug port |
-|-------------------|---------------------------------------|-----------|-------------------------------------------|------------|
-| `MinishCapRecomp` | The Legend of Zelda: The Minish Cap   | USA       | `b4bd50e4131b027c334547b4524e2dbbd4227130` | 19842      |
+| Target            | Game                                  | ROM (USA) | SHA-1                                      |
+|-------------------|---------------------------------------|-----------|-------------------------------------------|
+| `MinishCapRecomp` | The Legend of Zelda: The Minish Cap   | USA       | `b4bd50e4131b027c334547b4524e2dbbd4227130` |
 
 The runtime **refuses to launch on an unrecognized ROM** — the SHA-1 must match.
 Save chip: EEPROM. (Other regions can be added by checksum in `config/<region>.toml`.)
@@ -81,7 +81,7 @@ the normal map item, and B exits the map or inventory.
 Ordinary native progress uses `<rom>.sav`. With the package enabled, its default
 is `<rom>.definitive-1-4.sav`; the launcher Save row and import/clear actions
 follow that selection. An explicitly configured save path remains an intentional
-override. Adaptive Widescreen can be enabled independently.
+override. Adaptive Widescreen can be turned on or off independently.
 
 ## Gameplay diagnostics
 
@@ -143,19 +143,19 @@ the shared Android build; signing keys and local SDK paths stay untracked.
 | GBA button | Keyboard      |
 |------------|---------------|
 | D-Pad      | Arrow keys    |
-| A          | Z             |
-| B          | X             |
-| L / R      | A / S         |
+| A          | X             |
+| B          | Z             |
+| L / R      | C / V         |
 | Start      | Enter         |
-| Select     | Backspace     |
+| Select     | Right Shift   |
 
 Save states: **Shift+F1–F9** save to a slot, **F1–F9** load it.
 
 ## Adaptive Widescreen mod
 
-The faithful default remains 240x160. Open **Mods** in the pre-boot launcher
-and enable **Adaptive Widescreen** to opt into the game-specific extended view.
-The feature is disabled by default and persists independently in
+**Adaptive Widescreen** is enabled by default. Open **Mods** in the pre-boot
+launcher and disable it to keep the faithful 240x160 view. The choice persists
+independently in
 `mods/state.toml`; old `--resize-view`, `game.toml`, and environment settings
 do not bypass the mod's ROM and plugin validation.
 
