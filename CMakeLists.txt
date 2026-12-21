@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(MinishCapRecomp VERSION 0.0.13 LANGUAGES C CXX)
+project(MinishCapRecomp VERSION 0.0.14 LANGUAGES C CXX)
 set(GBARECOMP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/gbarecomp" CACHE PATH "Shared engine")
 include("${GBARECOMP_ROOT}/cmake/GbaGame.cmake")
 option(MINISH_ENABLE_ZELDA1_FOREIGN_WORLD "Build the existing developer-only Zelda 1 checkpoint" OFF)

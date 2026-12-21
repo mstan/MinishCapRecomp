@@ -307,6 +307,10 @@ To package a release, use a separate release build directory and append
 `X.Y.Z` with the intended version). The shared guard rejects quick, LLE or
 diagnostics-enabled packaging inputs.
 
+## Field camera
+
+Under **Mods > Adaptive Widescreen > Camera**, adjust zoom and customize bindings. Use right stick up/down, wheel up/down or = and - in the field. Reset with right stick left, middle click or number-row 0. Smaller rooms limit how far you can zoom out.
+
 ## License
 
 For this project's code covered by the [PolyForm Noncommercial License](LICENSE),
