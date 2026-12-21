@@ -4,7 +4,7 @@
 
 namespace {
 void configure_game(gbarecomp::RunOptions& opts, bool mobile) {
-    (void)mobile;
+    if (!mobile) opts.camera_zoom_feature = "adaptive-view";
     opts.launcher_native_save_bytes = 8192;
     opts.builtin_game_name  = "The Legend of Zelda: The Minish Cap";
     opts.builtin_rom_sha1   = "b4bd50e4131b027c334547b4524e2dbbd4227130";

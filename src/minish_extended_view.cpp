@@ -1,7 +1,9 @@
 #include "minish_extended_view.h"
 #include "mods/minish_definitive14.h"
 
+#include <algorithm>
 #include <array>
+#include "view_config.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -83,11 +85,18 @@ struct ObjXCacheEntry {
     int out_x = 0;
     int out_y = 0;
     int action = 0;
+    unsigned scale = 0;
     std::uint32_t generation = 0;
 };
 
 std::array<ObjXCacheEntry, 128> g_obj_x_cache{};
 std::uint32_t g_obj_x_cache_generation = 1;
+struct FieldCamera {
+    int percent=100, x=0, y=0, width=0, height=0;
+    int world(int pixels) const { return (pixels*100+percent/2)/percent; }
+    int screen(int pixels) const { return pixels*percent/100; }
+};
+FieldCamera camera;
 unsigned g_extra_top = 0;
 unsigned g_extra_bottom = 0;
 std::uint64_t g_state_epoch = 0;
@@ -104,8 +113,10 @@ int minish_clip_read(std::uint32_t pc, std::uint32_t address,
         extra = g_extra_top;
     else if ((pc == 0x080B2924u || pc == 0x03006698u) && (address & 3u) == 2)
         extra = g_ws_extra_left;
-    if (!extra || original + extra > 255) return 0;
-    *out = original + extra;
+    if (!extra) return 0;
+    // At half scale even a 16px OBJ plus the backing margin can exceed
+    // a byte. Keep the widest clip instead of reverting to native culling.
+    *out = std::min(255u, original + extra);
     return 1;
 }
 
@@ -592,6 +603,7 @@ extern "C" int minish_hud_obj_x_provider(int oam_index, std::uint16_t attr0,
             cache->out_x = x;
             cache->out_y = y;
             cache->action = action;
+            cache->scale = 0;
             cache->generation = g_obj_x_cache_generation;
         }
         return action;
@@ -630,6 +642,13 @@ extern "C" int minish_hud_obj_x_provider(int oam_index, std::uint16_t attr0,
             continue;
         }
 
+        if (camera.percent!=100) {
+            const int x=camera.x+(right_hud ? camera.width-camera.world(240-raw_x) : camera.world(raw_x));
+            const int y=camera.y+(element_y>=128 ? camera.height-camera.world(160-raw_y) : camera.world(raw_y));
+            finish(1,x,y);
+            if (cache) cache->scale=camera.world(256);
+            return 1;
+        }
         const int x = raw_x + (right_hud
             ? static_cast<int>(g_ws_extra_right)
             : -static_cast<int>(g_ws_extra_left));
@@ -693,6 +712,21 @@ extern "C" int minish_hud_xy_provider(int bg, int x, int y, int* sx, int* sy) {
     const int top = static_cast<int>(g_extra_top);
     const int bottom = static_cast<int>(g_extra_bottom);
     const unsigned flags = g_state.hud_hide_flags;
+    if (camera.percent!=100) {
+        int u=x-camera.x,v=y-camera.y;
+        if (u>=0 && v>=0 && u<camera.width && v<camera.height) {
+            int tx=camera.screen(u),ty=camera.screen(v);
+            if (tx<96 && ty<32 && hud_sample(tx,ty,flags)) {
+                *sx=tx;*sy=ty;return 1;
+            }
+            tx=239-camera.screen(camera.width-1-u);
+            ty=159-camera.screen(camera.height-1-v);
+            if (tx>=192 && ty>=128 && hud_sample(tx,ty,flags)) {
+                *sx=tx;*sy=ty;return 1;
+            }
+        }
+        return hud_sample(x,y,flags)?-1:0;
+    }
     // The XY hook receives native-relative X; corner samples borrow the
     // unchanged native HUD, including its source window masks.
     if (top && y + top >= 8 && y + top < 32 &&
@@ -740,6 +774,44 @@ void configure_scene_presentation(gbarecomp::RunOptions& options) {
         if (!request) return;
         request->native_view = native_scene();
         request->anchor_top = request->native_view;
+        auto* bus=active_game_bus();
+        request->camera_active=!request->native_view && bus &&
+            rd8(bus,0x03001004u)==2 && !rd8(bus,0x030010a8u) &&
+            !rd8(bus,0x0300400bu) && !rd32(bus,0x0300401cu) && !(rd8(bus,kMessage)&0x7fu);
+        if(request->camera_active) {
+            request->camera_width_limit=std::min<int>(rd16(bus,kRoomControls+0x1eu),240+gba::GbaPpu::kMaxExtraX);
+            request->camera_height_limit=std::min<int>(rd16(bus,kRoomControls+0x20u),160+gba::GbaPpu::kMaxExtraY);
+        }
+    };
+    if (!options.camera_zoom_feature) return;
+    options.camera_view=[](gbarecomp::ViewGeometry* geometry,int level,
+                            gbarecomp::RunOptions::CameraView* view) {
+        camera={};
+        auto* bus=active_game_bus();
+        if (level==100 || !bus) return;
+        const int room_w=rd16(bus,kRoomControls+0x1eu),room_h=rd16(bus,kRoomControls+0x20u);
+        const int sx=std::int16_t(rd16(bus,kRoomControls+0x0au));
+        const int sy=std::int16_t(rd16(bus,kRoomControls+0x0cu));
+        const int left=sx-rd16(bus,kRoomControls+6),top=sy-rd16(bus,kRoomControls+8);
+        if (left<0 || top<0 || left+240>room_w || top+160>room_h) return;
+        const int px=int(rd16(bus,kPlayerEntity+0x2eu))-sx;
+        const int py=int(rd16(bus,kPlayerEntity+0x32u))-sy-8;
+        if (px<0 || px>240 || py<0 || py>160) return;
+        const int w=(int(geometry->width)*100+level/2)/level;
+        const int h=(160*100+level/2)/level;
+        if (w>room_w || h>room_h) return;
+        // Cover the largest one-sided margin. Walking into a room edge
+        // moves only the source rectangle, never the captured frame stride.
+        const int mx=std::max(1,w-240),my=std::max(1,h-160);
+        if (mx>int(gba::GbaPpu::kMaxExtraX) || my>int(gba::GbaPpu::kMaxExtraY)) return;
+        const int x=std::clamp(px-w/2,std::max(-mx,-left),std::min(240+mx,room_w-left)-w);
+        const int y=std::clamp(py-h/2,std::max(-my,-top),std::min(160+my,room_h-top)-h);
+        geometry->extra_left=geometry->extra_right=mx;
+        geometry->extra_top=geometry->extra_bottom=my;
+        geometry->width=240+2*mx;
+        geometry->height=160+2*my;
+        camera={level,x,y,w,h};
+        *view={mx+x,my+y,w,h};
     };
 }
 
@@ -758,5 +830,9 @@ void update_extended_view(const gbarecomp::ExtendedViewFrameInfo* frame) {
     gba::g_ws_bg_xy_provider = vertical ? &minish_hud_xy_provider : nullptr;
     gba::g_ws_bg_xy_provider_layers = 1u;
     gba::g_ws_obj_attr_y_provider = vertical ? &minish_obj_y_provider : nullptr;
+    gba::g_ws_obj_scale_provider = camera.percent==100 ? nullptr : +[](int index)->unsigned {
+        const auto& cached=g_obj_x_cache[static_cast<std::size_t>(index)];
+        return cached.generation==g_obj_x_cache_generation ? cached.scale : 0u;
+    };
 }
 }  // namespace minish
