@@ -628,16 +628,16 @@ extern "C" int minish_hud_obj_x_provider(int oam_index, std::uint16_t attr0,
         if (camera.percent!=100) {
             const int x=camera.x+(right_hud ? camera.width-camera.world(240-raw_x) : camera.world(raw_x));
             const int y=camera.y+(element_y>=128 ? camera.height-camera.world(160-raw_y) : camera.world(raw_y));
-            finish(1,x,y);
+            finish(gba::kWsObjScreenSpace,x,y);
             if (cache) cache->scale=camera.world(256);
-            return 1;
+            return gba::kWsObjScreenSpace;
         }
         const int x = raw_x + (right_hud
             ? static_cast<int>(g_ws_extra_right)
             : -static_cast<int>(g_ws_extra_left));
         const int y = raw_y + (element_y >= 128
             ? static_cast<int>(g_extra_bottom) : -static_cast<int>(g_extra_top));
-        return finish(1, x, y);
+        return finish(gba::kWsObjScreenSpace, x, y);
     }
 
     // World OBJ X is stored as unsigned 9-bit OAM. Native hardware interprets
@@ -663,6 +663,25 @@ extern "C" int minish_hud_obj_x_provider(int oam_index, std::uint16_t attr0,
     return finish(0, 0);
 }
 
+
+// The room's edge in the margins. The game parks characters just outside it
+// (Zelda waits there after leaving Link's house), where the hardware screen
+// ended. Same bounds as the room tiles above.
+extern "C" int minish_world_bounds_provider(int screen_y, int* left, int* right) {
+    gba::GbaBus* bus = active_game_bus();
+    if (!bus || !left || !right || rd8(bus, 0x03001002u) != 2u ||
+        rd8(bus, 0x03001004u) != 2u)
+        return 0;
+    refresh_scanline(bus, screen_y);
+    if (g_state.room_width <= 0 || g_state.room_width > 1024 ||
+        g_state.room_height <= 0 || g_state.room_height > 1024)
+        return 0;
+    const int room_y = g_state.camera_y + screen_y + g_state.ring_bias_y;
+    *left = -(g_state.camera_x + g_state.ring_bias_x);
+    *right = room_y >= 0 && room_y < g_state.room_height
+        ? *left + g_state.room_width : *left;
+    return 1;
+}
 
 extern "C" int minish_obj_y_provider(int index, std::uint16_t a0,
                                      std::uint16_t a1, std::uint16_t a2, int* out) {
@@ -738,6 +757,7 @@ void install_extended_view(std::uint32_t, std::uint32_t) {
     gba::g_ws_bg_x_provider = &minish_hud_bg_x_provider;
     gba::g_ws_bg_x_provider_layers = 1u << 0;
     gba::g_ws_obj_attr_x_provider = &minish_hud_obj_x_provider;
+    gba::g_ws_obj_world_bounds_provider = &minish_world_bounds_provider;
     g_runtime_thumb_alu_imm_override = &minish_view_alu_immediate;
     gba::g_rom_read32_override = &minish_view_rom_read32;
     std::fprintf(stderr,
