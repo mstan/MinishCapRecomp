@@ -1,4 +1,5 @@
 #include "minish_extended_view.h"
+#include "minish_object_anchor.h"
 #include "mods/minish_definitive14.h"
 
 #include <algorithm>
@@ -536,9 +537,8 @@ int distance(int a, int b) {
     return d < 0 ? -d : d;
 }
 
-bool match_world_entity_x(gba::GbaBus* bus, std::uint32_t entity,
-                          int raw_x, int raw_y, int* best_score,
-                          int* best_x, int* best_y) {
+bool world_entity_anchor(gba::GbaBus* bus, std::uint32_t entity,
+                         EntityAnchor* out) {
     const unsigned kind = rd8(bus, entity + 0x08u);
     const unsigned flags = rd8(bus, entity + 0x10u);
     const unsigned draw = rd8(bus, entity + 0x18u) & 3u;
@@ -554,28 +554,11 @@ bool match_world_entity_x(gba::GbaBus* bus, std::uint32_t entity,
         rd16(bus, kRoomControls + 0x0Cu));
     const int offset_x = static_cast<std::int8_t>(rd8(bus, entity + 0x62u));
     const int offset_y = static_cast<std::int8_t>(rd8(bus, entity + 0x63u));
-    const int expected_x = entity_x - scroll_x + offset_x;
-    const int expected_y = entity_y - scroll_y - entity_z + offset_y;
-    int resolved_y = raw_y;
-    if (g_extra_top || g_extra_bottom)
-        for (int y : {raw_y - 256, raw_y + 256})
-            if (distance(y, expected_y) < distance(resolved_y, expected_y)) resolved_y = y;
-    if (distance(resolved_y, expected_y) > 64) return false;
-
-    const int candidates[] = {raw_x, raw_x - 512};
-    bool matched = false;
-    for (int candidate : candidates) {
-        const int dx = distance(candidate, expected_x);
-        if (dx > 64) continue;
-        const int score = dx + distance(resolved_y, expected_y);
-        if (score < *best_score) {
-            *best_score = score;
-            *best_x = candidate;
-            *best_y = resolved_y;
-            matched = true;
-        }
-    }
-    return matched;
+    *out = {entity_x - scroll_x + offset_x,
+            entity_y - scroll_y - entity_z + offset_y,
+            rd16(bus, entity + 0x60u) & 0x3FFu,
+            rd8(bus, entity + 0x1Au) & 0x0Fu};
+    return true;
 }
 
 extern "C" int minish_hud_obj_x_provider(int oam_index, std::uint16_t attr0,
@@ -660,28 +643,23 @@ extern "C" int minish_hud_obj_x_provider(int oam_index, std::uint16_t attr0,
     // World OBJ X is stored as unsigned 9-bit OAM. Native hardware interprets
     // 256..511 as off-left, which aliases authored objects that are genuinely
     // at X >= 256 in the expanded right margin. Match OAM pieces to live world
-    // entities and choose the signed/unwrapped coordinate nearest the entity's
-    // actual camera-relative anchor. This also preserves negative left-margin
-    // pieces without changing ordinary 0..255 sprites.
-    int best_score = 0x7FFFFFFF;
-    int best_x = raw_x;
-    int best_y = raw_y;
-    for (int index = 0; index < 8; ++index) {
-        const std::uint32_t entity = index == 0
-            ? kPlayerEntity
-            : kAuxPlayerEntities + static_cast<std::uint32_t>(
-                (index - 1) * kEntitySize);
-        match_world_entity_x(
-            bus, entity, raw_x, raw_y, &best_score, &best_x, &best_y);
-    }
-    for (int index = 0; index < 72; ++index) {
-        match_world_entity_x(
-            bus, kEntities + static_cast<std::uint32_t>(index * kEntitySize),
-            raw_x, raw_y, &best_score, &best_x, &best_y);
-    }
-    if (best_score != 0x7FFFFFFF) {
-        return finish(1, best_x, best_y);
-    }
+    // entities and take the coordinate that belongs to the entity's actual
+    // camera-relative anchor (minish_object_anchor.h).
+    ObjectAnchorMatch match(
+        {raw_x, raw_y, tile, static_cast<unsigned>(attr2 >> 12)},
+        {static_cast<int>(g_ws_extra_left), static_cast<int>(g_ws_extra_right),
+         (g_extra_top | g_extra_bottom) != 0});
+    const auto consider = [&](std::uint32_t entity) {
+        EntityAnchor anchor;
+        if (world_entity_anchor(bus, entity, &anchor)) match.consider(anchor);
+    };
+    consider(kPlayerEntity);
+    for (int index = 0; index < 7; ++index)
+        consider(kAuxPlayerEntities +
+                 static_cast<std::uint32_t>(index * kEntitySize));
+    for (int index = 0; index < 72; ++index)
+        consider(kEntities + static_cast<std::uint32_t>(index * kEntitySize));
+    if (match.matched()) return finish(1, match.x(), match.y());
     return finish(0, 0);
 }
 
