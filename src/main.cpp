@@ -6,6 +6,7 @@ namespace {
 void configure_game(gbarecomp::RunOptions& opts, bool mobile) {
     if (!mobile) opts.camera_zoom_feature = "adaptive-view";
     opts.launcher_native_save_bytes = 8192;
+    opts.bios_free_supported = true;
     opts.builtin_game_name  = "The Legend of Zelda: The Minish Cap";
     opts.builtin_rom_sha1   = "b4bd50e4131b027c334547b4524e2dbbd4227130";
     // CRC32 of the pinned USA ROM (same dump the SHA-1 above gates on).
