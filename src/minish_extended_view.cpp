@@ -496,34 +496,29 @@ extern "C" int minish_hud_bg_x_provider(int bg, int output_x, int screen_y,
     // Exact DE1.4 adds the ones glyph in the final native tile column.
     const int rupee_end = definitive14_active() ? 240 : 232;
 
-    if (output_x < left) {
-        // Hearts and the sword charge bar occupy BG0 rows 1..3, columns
-        // 0..11. Remap those native samples to the physical left edge.
-        const int native_x = output_x;
-        if (hearts && native_x < 96) {
-            *out_hardware_x = native_x;
-            return 1;
-        }
-    } else if (output_x >= left + 240) {
-        // Dungeon keys use rows 16..17; rupees use rows 18..19. Preserve
-        // their distance from the physical right edge at every view width.
-        const int native_x = output_x - extra;
-        if ((keys && native_x >= 200 && native_x < 232) ||
-            (rupees && native_x >= 192 && native_x < rupee_end)) {
-            *out_hardware_x = native_x;
-            return 1;
-        }
-    } else {
-        // The expanded renderer normally centers the complete native BG0.
-        // Once a HUD region has an edge-anchored copy, suppress that centered
-        // source region so the player never sees both versions at once.
-        const int native_x = output_x - left;
-        if ((left > 0 && hearts && native_x >= 0 && native_x < 96) ||
-            (right > 0 && keys && native_x >= 200 && native_x < 232) ||
-            (right > 0 && rupees && native_x >= 192 && native_x < rupee_end)) {
-            return -1;
-        }
+    // Hearts and the sword charge bar occupy BG0 rows 1..3, columns 0..11:
+    // keep their distance from the physical left edge. A narrow margin holds
+    // only part of them; the rest continues over the native columns.
+    if (hearts && left > 0 && output_x < 96) {
+        *out_hardware_x = output_x;
+        return 1;
     }
+    // Dungeon keys use rows 16..17; rupees use rows 18..19. Preserve their
+    // distance from the physical right edge at every view width.
+    const int right_x = output_x - extra;
+    if (right > 0 && ((keys && right_x >= 200 && right_x < 232) ||
+                      (rupees && right_x >= 192 && right_x < rupee_end))) {
+        *out_hardware_x = right_x;
+        return 1;
+    }
+    // The expanded renderer normally centers the complete native BG0. Once a
+    // HUD region has an edge-anchored copy, suppress that centered source so
+    // the player never sees both versions at once.
+    const int native_x = output_x - left;
+    if ((left > 0 && hearts && native_x >= 0 && native_x < 96) ||
+        (right > 0 && keys && native_x >= 200 && native_x < 232) ||
+        (right > 0 && rupees && native_x >= 192 && native_x < rupee_end))
+        return -1;
     return 0;
 }
 
