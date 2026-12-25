@@ -1,4 +1,6 @@
 #include "minish_extended_view.h"
+#include "minish_hud_layout.h"
+#include "minish_object_anchor.h"
 #include "mods/minish_definitive14.h"
 
 #include <algorithm>
@@ -91,15 +93,34 @@ struct ObjXCacheEntry {
 
 std::array<ObjXCacheEntry, 128> g_obj_x_cache{};
 std::uint32_t g_obj_x_cache_generation = 1;
-struct FieldCamera {
-    int percent=100, x=0, y=0, width=0, height=0;
-    int world(int pixels) const { return (pixels*100+percent/2)/percent; }
-    int screen(int pixels) const { return pixels*percent/100; }
+// The view is placed when a frame is latched and that same frame is then shown
+// through it, so the view, the room and the HUD always belong together.
+struct FieldCamera : HudView {
+    bool active=false;
+    int margin_x=0, margin_y=0;
 };
-FieldCamera camera;
+// camera belongs to the frame being latched. The picture on its way to the
+// screen is usually the one before it, whose view is kept in finished_camera.
+FieldCamera camera, finished_camera;
+std::uint64_t g_camera_frame = 0;
+// The view the player asked for; plain_* is the view without any zoom.
+struct CameraPlan {
+    int percent=100, width=0, height=0, margin_x=0, margin_y=0;
+    int plain_left=0, plain_width=240;
+};
+CameraPlan g_camera_plan;
 unsigned g_extra_top = 0;
 unsigned g_extra_bottom = 0;
 std::uint64_t g_state_epoch = 0;
+
+// One guest tick, room-relative. While a frame is drawn, RAM already holds the
+// tick that the next frame shows.
+struct GuestTick {
+    bool valid=false;
+    std::uint64_t frame=0, epoch=0;
+    int camera_x=0, camera_y=0, shake_x=0, shake_y=0, player_x=0, player_y=0;
+};
+GuestTick g_next_tick, g_drawn_tick;
 
 int minish_clip_read(std::uint32_t pc, std::uint32_t address,
                      std::uint32_t width, std::uint32_t original,
@@ -361,6 +382,64 @@ void camtrace_frame(gba::GbaBus* bus, int scroll_x, int scroll_y,
     std::fflush(f);
 }
 
+void remember_tick(GuestTick tick) {
+    const auto* ppu = gbarecomp::active_ppu();
+    tick.valid = true;
+    tick.frame = ppu ? ppu->frame_count() : 0;
+    tick.epoch = g_runtime_state_epoch;
+    // Several latches can belong to one frame.
+    if (!g_next_tick.valid || g_next_tick.frame != tick.frame ||
+        g_next_tick.epoch != tick.epoch)
+        g_drawn_tick = g_next_tick;
+    g_next_tick = tick;
+}
+
+void place_camera() {
+    const auto* ppu = gbarecomp::active_ppu();
+    const std::uint64_t frame = ppu ? ppu->frame_count() : 0;
+    if (frame != g_camera_frame) finished_camera = camera;
+    g_camera_frame = frame;
+    camera = {};
+    const CameraPlan& plan = g_camera_plan;
+    if (plan.percent == 100) return;
+    const int left = g_state.camera_x + g_state.ring_bias_x;
+    const int top = g_state.camera_y + g_state.ring_bias_y;
+    const bool drawn = g_drawn_tick.valid &&
+        g_drawn_tick.epoch == g_next_tick.epoch &&
+        g_drawn_tick.frame + 1u == g_next_tick.frame &&
+        g_drawn_tick.camera_x == left && g_drawn_tick.camera_y == top;
+    const GuestTick& tick = drawn ? g_drawn_tick : g_next_tick;
+    // A quake moves the picture inside a view that follows the steady camera.
+    const int steady_left = left - tick.shake_x, steady_top = top - tick.shake_y;
+    camera.active = true;
+    camera.margin_x = plan.margin_x;
+    camera.margin_y = plan.margin_y;
+    if (steady_left < 0 || steady_top < 0 ||
+        steady_left + 240 > g_state.room_width ||
+        steady_top + 160 > g_state.room_height ||
+        plan.width > g_state.room_width || plan.height > g_state.room_height) {
+        // Between rooms: the plain view, cut from the same larger picture.
+        camera.x = -plan.plain_left;
+        camera.width = plan.plain_width;
+        camera.height = 160;
+        return;
+    }
+    // Never past the picture or the room, whichever ends first.
+    const auto place = [](int wanted, int size, int native, int margin,
+                          int origin, int room) {
+        const int low = std::max(-margin, -origin);
+        const int high = std::min(native + margin, room - origin) - size;
+        return std::min(std::max(wanted, low), high);
+    };
+    camera.percent = plan.percent;
+    camera.width = plan.width;
+    camera.height = plan.height;
+    camera.x = place(tick.player_x - steady_left - plan.width / 2, plan.width,
+                     240, plan.margin_x, left, g_state.room_width);
+    camera.y = place(tick.player_y - 8 - steady_top - plan.height / 2, plan.height,
+                     160, plan.margin_y, top, g_state.room_height);
+}
+
 void refresh_scanline(gba::GbaBus* bus, int screen_y) {
     if (g_state.bus == bus && g_state.screen_y == screen_y) return;
 
@@ -429,6 +508,15 @@ void refresh_scanline(gba::GbaBus* bus, int screen_y) {
     g_state.hud_hide_flags = rd8(bus, kHud + 1u);
     g_state.message_active = (rd8(bus, kMessage) & 0x7Fu) != 0;
     g_state.cloud_overlay = is_hyrule_cloud_overlay(bus);
+    GuestTick tick;
+    tick.camera_x = ewram_cam_x;
+    tick.camera_y = ewram_cam_y;
+    tick.shake_x = shake_x;
+    tick.shake_y = shake_y;
+    tick.player_x = int(rd16(bus, kPlayerEntity + 0x2Eu)) - origin_x;
+    tick.player_y = int(rd16(bus, kPlayerEntity + 0x32u)) - origin_y;
+    remember_tick(tick);
+    place_camera();
     if (new_frame)
         camtrace_frame(bus, scroll_x, scroll_y, origin_x, origin_y,
                        shake_x, shake_y);
@@ -495,34 +583,29 @@ extern "C" int minish_hud_bg_x_provider(int bg, int output_x, int screen_y,
     // Exact DE1.4 adds the ones glyph in the final native tile column.
     const int rupee_end = definitive14_active() ? 240 : 232;
 
-    if (output_x < left) {
-        // Hearts and the sword charge bar occupy BG0 rows 1..3, columns
-        // 0..11. Remap those native samples to the physical left edge.
-        const int native_x = output_x;
-        if (hearts && native_x < 96) {
-            *out_hardware_x = native_x;
-            return 1;
-        }
-    } else if (output_x >= left + 240) {
-        // Dungeon keys use rows 16..17; rupees use rows 18..19. Preserve
-        // their distance from the physical right edge at every view width.
-        const int native_x = output_x - extra;
-        if ((keys && native_x >= 200 && native_x < 232) ||
-            (rupees && native_x >= 192 && native_x < rupee_end)) {
-            *out_hardware_x = native_x;
-            return 1;
-        }
-    } else {
-        // The expanded renderer normally centers the complete native BG0.
-        // Once a HUD region has an edge-anchored copy, suppress that centered
-        // source region so the player never sees both versions at once.
-        const int native_x = output_x - left;
-        if ((left > 0 && hearts && native_x >= 0 && native_x < 96) ||
-            (right > 0 && keys && native_x >= 200 && native_x < 232) ||
-            (right > 0 && rupees && native_x >= 192 && native_x < rupee_end)) {
-            return -1;
-        }
+    // Hearts and the sword charge bar occupy BG0 rows 1..3, columns 0..11:
+    // keep their distance from the physical left edge. A narrow margin holds
+    // only part of them; the rest continues over the native columns.
+    if (hearts && left > 0 && output_x < 96) {
+        *out_hardware_x = output_x;
+        return 1;
     }
+    // Dungeon keys use rows 16..17; rupees use rows 18..19. Preserve their
+    // distance from the physical right edge at every view width.
+    const int right_x = output_x - extra;
+    if (right > 0 && ((keys && right_x >= 200 && right_x < 232) ||
+                      (rupees && right_x >= 192 && right_x < rupee_end))) {
+        *out_hardware_x = right_x;
+        return 1;
+    }
+    // The expanded renderer normally centers the complete native BG0. Once a
+    // HUD region has an edge-anchored copy, suppress that centered source so
+    // the player never sees both versions at once.
+    const int native_x = output_x - left;
+    if ((left > 0 && hearts && native_x >= 0 && native_x < 96) ||
+        (right > 0 && keys && native_x >= 200 && native_x < 232) ||
+        (right > 0 && rupees && native_x >= 192 && native_x < rupee_end))
+        return -1;
     return 0;
 }
 
@@ -536,9 +619,8 @@ int distance(int a, int b) {
     return d < 0 ? -d : d;
 }
 
-bool match_world_entity_x(gba::GbaBus* bus, std::uint32_t entity,
-                          int raw_x, int raw_y, int* best_score,
-                          int* best_x, int* best_y) {
+bool world_entity_anchor(gba::GbaBus* bus, std::uint32_t entity,
+                         EntityAnchor* out) {
     const unsigned kind = rd8(bus, entity + 0x08u);
     const unsigned flags = rd8(bus, entity + 0x10u);
     const unsigned draw = rd8(bus, entity + 0x18u) & 3u;
@@ -554,28 +636,11 @@ bool match_world_entity_x(gba::GbaBus* bus, std::uint32_t entity,
         rd16(bus, kRoomControls + 0x0Cu));
     const int offset_x = static_cast<std::int8_t>(rd8(bus, entity + 0x62u));
     const int offset_y = static_cast<std::int8_t>(rd8(bus, entity + 0x63u));
-    const int expected_x = entity_x - scroll_x + offset_x;
-    const int expected_y = entity_y - scroll_y - entity_z + offset_y;
-    int resolved_y = raw_y;
-    if (g_extra_top || g_extra_bottom)
-        for (int y : {raw_y - 256, raw_y + 256})
-            if (distance(y, expected_y) < distance(resolved_y, expected_y)) resolved_y = y;
-    if (distance(resolved_y, expected_y) > 64) return false;
-
-    const int candidates[] = {raw_x, raw_x - 512};
-    bool matched = false;
-    for (int candidate : candidates) {
-        const int dx = distance(candidate, expected_x);
-        if (dx > 64) continue;
-        const int score = dx + distance(resolved_y, expected_y);
-        if (score < *best_score) {
-            *best_score = score;
-            *best_x = candidate;
-            *best_y = resolved_y;
-            matched = true;
-        }
-    }
-    return matched;
+    *out = {entity_x - scroll_x + offset_x,
+            entity_y - scroll_y - entity_z + offset_y,
+            rd16(bus, entity + 0x60u) & 0x3FFu,
+            rd8(bus, entity + 0x1Au) & 0x0Fu};
+    return true;
 }
 
 extern "C" int minish_hud_obj_x_provider(int oam_index, std::uint16_t attr0,
@@ -642,49 +707,63 @@ extern "C" int minish_hud_obj_x_provider(int oam_index, std::uint16_t attr0,
             continue;
         }
 
-        if (camera.percent!=100) {
+        if (camera.active) {
             const int x=camera.x+(right_hud ? camera.width-camera.world(240-raw_x) : camera.world(raw_x));
             const int y=camera.y+(element_y>=128 ? camera.height-camera.world(160-raw_y) : camera.world(raw_y));
-            finish(1,x,y);
+            finish(gba::kWsObjScreenSpace,x,y);
             if (cache) cache->scale=camera.world(256);
-            return 1;
+            return gba::kWsObjScreenSpace;
         }
         const int x = raw_x + (right_hud
             ? static_cast<int>(g_ws_extra_right)
             : -static_cast<int>(g_ws_extra_left));
         const int y = raw_y + (element_y >= 128
             ? static_cast<int>(g_extra_bottom) : -static_cast<int>(g_extra_top));
-        return finish(1, x, y);
+        return finish(gba::kWsObjScreenSpace, x, y);
     }
 
     // World OBJ X is stored as unsigned 9-bit OAM. Native hardware interprets
     // 256..511 as off-left, which aliases authored objects that are genuinely
     // at X >= 256 in the expanded right margin. Match OAM pieces to live world
-    // entities and choose the signed/unwrapped coordinate nearest the entity's
-    // actual camera-relative anchor. This also preserves negative left-margin
-    // pieces without changing ordinary 0..255 sprites.
-    int best_score = 0x7FFFFFFF;
-    int best_x = raw_x;
-    int best_y = raw_y;
-    for (int index = 0; index < 8; ++index) {
-        const std::uint32_t entity = index == 0
-            ? kPlayerEntity
-            : kAuxPlayerEntities + static_cast<std::uint32_t>(
-                (index - 1) * kEntitySize);
-        match_world_entity_x(
-            bus, entity, raw_x, raw_y, &best_score, &best_x, &best_y);
-    }
-    for (int index = 0; index < 72; ++index) {
-        match_world_entity_x(
-            bus, kEntities + static_cast<std::uint32_t>(index * kEntitySize),
-            raw_x, raw_y, &best_score, &best_x, &best_y);
-    }
-    if (best_score != 0x7FFFFFFF) {
-        return finish(1, best_x, best_y);
-    }
+    // entities and take the coordinate that belongs to the entity's actual
+    // camera-relative anchor (minish_object_anchor.h).
+    ObjectAnchorMatch match(
+        {raw_x, raw_y, tile, static_cast<unsigned>(attr2 >> 12)},
+        {static_cast<int>(g_ws_extra_left), static_cast<int>(g_ws_extra_right),
+         (g_extra_top | g_extra_bottom) != 0});
+    const auto consider = [&](std::uint32_t entity) {
+        EntityAnchor anchor;
+        if (world_entity_anchor(bus, entity, &anchor)) match.consider(anchor);
+    };
+    consider(kPlayerEntity);
+    for (int index = 0; index < 7; ++index)
+        consider(kAuxPlayerEntities +
+                 static_cast<std::uint32_t>(index * kEntitySize));
+    for (int index = 0; index < 72; ++index)
+        consider(kEntities + static_cast<std::uint32_t>(index * kEntitySize));
+    if (match.matched()) return finish(1, match.x(), match.y());
     return finish(0, 0);
 }
 
+
+// The room's edge in the margins. The game parks characters just outside it
+// (Zelda waits there after leaving Link's house), where the hardware screen
+// ended. Same bounds as the room tiles above.
+extern "C" int minish_world_bounds_provider(int screen_y, int* left, int* right) {
+    gba::GbaBus* bus = active_game_bus();
+    if (!bus || !left || !right || rd8(bus, 0x03001002u) != 2u ||
+        rd8(bus, 0x03001004u) != 2u)
+        return 0;
+    refresh_scanline(bus, screen_y);
+    if (g_state.room_width <= 0 || g_state.room_width > 1024 ||
+        g_state.room_height <= 0 || g_state.room_height > 1024)
+        return 0;
+    const int room_y = g_state.camera_y + screen_y + g_state.ring_bias_y;
+    *left = -(g_state.camera_x + g_state.ring_bias_x);
+    *right = room_y >= 0 && room_y < g_state.room_height
+        ? *left + g_state.room_width : *left;
+    return 1;
+}
 
 extern "C" int minish_obj_y_provider(int index, std::uint16_t a0,
                                      std::uint16_t a1, std::uint16_t a2, int* out) {
@@ -693,12 +772,6 @@ extern "C" int minish_obj_y_provider(int index, std::uint16_t a0,
     if (minish_hud_obj_x_provider(index, a0, a1, a2, &unused) <= 0) return 0;
     *out = g_obj_x_cache[static_cast<std::size_t>(index)].out_y;
     return 1;
-}
-
-bool hud_sample(int x, int y, unsigned flags) {
-    return (!(flags & 0x10u) && x >= 0 && x < 96 && y >= 8 && y < 32) ||
-        (!(flags & 0x80u) && x >= 200 && x < 232 && y >= 128 && y < 144) ||
-        (!(flags & 0x40u) && x >= 192 && x < 232 && y >= 144 && y < 160);
 }
 
 extern "C" int minish_hud_xy_provider(int bg, int x, int y, int* sx, int* sy) {
@@ -712,21 +785,7 @@ extern "C" int minish_hud_xy_provider(int bg, int x, int y, int* sx, int* sy) {
     const int top = static_cast<int>(g_extra_top);
     const int bottom = static_cast<int>(g_extra_bottom);
     const unsigned flags = g_state.hud_hide_flags;
-    if (camera.percent!=100) {
-        int u=x-camera.x,v=y-camera.y;
-        if (u>=0 && v>=0 && u<camera.width && v<camera.height) {
-            int tx=camera.screen(u),ty=camera.screen(v);
-            if (tx<96 && ty<32 && hud_sample(tx,ty,flags)) {
-                *sx=tx;*sy=ty;return 1;
-            }
-            tx=239-camera.screen(camera.width-1-u);
-            ty=159-camera.screen(camera.height-1-v);
-            if (tx>=192 && ty>=128 && hud_sample(tx,ty,flags)) {
-                *sx=tx;*sy=ty;return 1;
-            }
-        }
-        return hud_sample(x,y,flags)?-1:0;
-    }
+    if (camera.active) return zoomed_hud(camera, flags, x, y, sx, sy);
     // The XY hook receives native-relative X; corner samples borrow the
     // unchanged native HUD, including its source window masks.
     if (top && y + top >= 8 && y + top < 32 &&
@@ -746,6 +805,31 @@ extern "C" int minish_hud_xy_provider(int bg, int x, int y, int* sx, int* sy) {
     return action;
 }
 
+// How far one answer of the tilemap and HUD hooks above holds.
+extern "C" int minish_bg_span_provider(int bg, int x, int y, int* columns, int* rows) {
+    auto* bus = active_game_bus();
+    if (!bus || !columns || !rows || bg < 0 || bg > 3) return 0;
+    refresh_scanline(bus, y);
+    *columns = *rows = HudBands::kFar;
+    if (bg == 0 && !g_state.message_active) {
+        const HudBands bands = camera.active ? HudBands::zoomed(camera)
+            : HudBands::margins(static_cast<int>(g_ws_extra_left), static_cast<int>(g_ws_extra_right),
+                                static_cast<int>(g_extra_top), static_cast<int>(g_extra_bottom));
+        if (!bands.span(x, y, columns, rows)) return 0;
+    }
+    // Without a room map the tilemap hook has one answer for the whole layer.
+    if (!g_state.full_map[bg] || g_state.room_width <= 0 || g_state.room_width > 1024 ||
+        g_state.room_height <= 0 || g_state.room_height > 1024) return 1;
+    // One map tile inside the room, or everything up to it from outside.
+    const auto limit = [](int at, int size, int* run) {
+        if (at < 0) *run = std::min(*run, -at);
+        else if (at < size) *run = std::min({*run, 8 - (at & 7), size - at});
+    };
+    limit(g_state.camera_x + x + g_state.ring_bias_x, g_state.room_width, columns);
+    limit(g_state.camera_y + y + g_state.ring_bias_y, g_state.room_height, rows);
+    return 1;
+}
+
 }  // namespace
 
 void install_extended_view(std::uint32_t, std::uint32_t) {
@@ -755,11 +839,17 @@ void install_extended_view(std::uint32_t, std::uint32_t) {
     g_bus = nullptr;
     g_obj_x_cache = {};
     g_obj_x_cache_generation = 1;
+    camera = finished_camera = {};
+    g_camera_plan = {};
+    g_next_tick = {};
+    g_drawn_tick = {};
     gba::g_ws_tilemap_provider = &minish_tilemap_provider;
+    gba::g_ws_bg_span_provider = &minish_bg_span_provider;
     gba::g_ws_authored_margin_layers = 1;
     gba::g_ws_bg_x_provider = &minish_hud_bg_x_provider;
     gba::g_ws_bg_x_provider_layers = 1u << 0;
     gba::g_ws_obj_attr_x_provider = &minish_hud_obj_x_provider;
+    gba::g_ws_obj_world_bounds_provider = &minish_world_bounds_provider;
     g_runtime_thumb_alu_imm_override = &minish_view_alu_immediate;
     gba::g_rom_read32_override = &minish_view_rom_read32;
     std::fprintf(stderr,
@@ -786,32 +876,42 @@ void configure_scene_presentation(gbarecomp::RunOptions& options) {
     if (!options.camera_zoom_feature) return;
     options.camera_view=[](gbarecomp::ViewGeometry* geometry,int level,
                             gbarecomp::RunOptions::CameraView* view) {
-        camera={};
+        const CameraPlan plain{100,0,0,0,0,int(geometry->extra_left),int(geometry->width)};
+        g_camera_plan=plain;
         auto* bus=active_game_bus();
-        if (level==100 || !bus) return;
-        const int room_w=rd16(bus,kRoomControls+0x1eu),room_h=rd16(bus,kRoomControls+0x20u);
-        const int sx=std::int16_t(rd16(bus,kRoomControls+0x0au));
-        const int sy=std::int16_t(rd16(bus,kRoomControls+0x0cu));
-        const int left=sx-rd16(bus,kRoomControls+6),top=sy-rd16(bus,kRoomControls+8);
-        if (left<0 || top<0 || left+240>room_w || top+160>room_h) return;
-        const int px=int(rd16(bus,kPlayerEntity+0x2eu))-sx;
-        const int py=int(rd16(bus,kPlayerEntity+0x32u))-sy-8;
-        if (px<0 || px>240 || py<0 || py>160) return;
+        const int room_w=bus ? rd16(bus,kRoomControls+0x1eu) : 0;
+        const int room_h=bus ? rd16(bus,kRoomControls+0x20u) : 0;
         const int w=(int(geometry->width)*100+level/2)/level;
         const int h=(160*100+level/2)/level;
-        if (w>room_w || h>room_h) return;
         // Cover the largest one-sided margin. Walking into a room edge
         // moves only the source rectangle, never the captured frame stride.
         const int mx=std::max(1,w-240),my=std::max(1,h-160);
-        if (mx>int(gba::GbaPpu::kMaxExtraX) || my>int(gba::GbaPpu::kMaxExtraY)) return;
-        const int x=std::clamp(px-w/2,std::max(-mx,-left),std::min(240+mx,room_w-left)-w);
-        const int y=std::clamp(py-h/2,std::max(-my,-top),std::min(160+my,room_h-top)-h);
+        if (level==100 || !bus || w>room_w || h>room_h ||
+            mx>int(gba::GbaPpu::kMaxExtraX) || my>int(gba::GbaPpu::kMaxExtraY)) {
+            camera={};
+            return;
+        }
         geometry->extra_left=geometry->extra_right=mx;
         geometry->extra_top=geometry->extra_bottom=my;
         geometry->width=240+2*mx;
         geometry->height=160+2*my;
-        camera={level,x,y,w,h};
-        *view={mx+x,my+y,w,h};
+        g_camera_plan={level,w,h,mx,my,plain.plain_left,plain.plain_width};
+        const auto matches=[&](const FieldCamera& view) {
+            return view.active && view.margin_x==mx && view.margin_y==my &&
+                (view.percent==100 || view.percent==level);
+        };
+        const auto* ppu=gbarecomp::active_ppu();
+        const bool next_started=ppu && ppu->frame_count()==g_camera_frame &&
+            ppu->vcount()<gba::GbaPpu::kLinesVisible;
+        FieldCamera shown=next_started ? finished_camera : camera;
+        // A new zoom level has no finished picture yet; it is drawn again from
+        // this moment.
+        if (!matches(shown)) {
+            g_state.bus=nullptr;
+            refresh_scanline(bus,-my);
+            shown=finished_camera=camera;
+        }
+        *view={mx+shown.x,my+shown.y,shown.width,shown.height};
     };
 }
 
@@ -830,7 +930,7 @@ void update_extended_view(const gbarecomp::ExtendedViewFrameInfo* frame) {
     gba::g_ws_bg_xy_provider = vertical ? &minish_hud_xy_provider : nullptr;
     gba::g_ws_bg_xy_provider_layers = 1u;
     gba::g_ws_obj_attr_y_provider = vertical ? &minish_obj_y_provider : nullptr;
-    gba::g_ws_obj_scale_provider = camera.percent==100 ? nullptr : +[](int index)->unsigned {
+    gba::g_ws_obj_scale_provider = g_camera_plan.percent==100 ? nullptr : +[](int index)->unsigned {
         const auto& cached=g_obj_x_cache[static_cast<std::size_t>(index)];
         return cached.generation==g_obj_x_cache_generation ? cached.scale : 0u;
     };
