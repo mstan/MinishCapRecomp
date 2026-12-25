@@ -92,15 +92,37 @@ struct ObjXCacheEntry {
 
 std::array<ObjXCacheEntry, 128> g_obj_x_cache{};
 std::uint32_t g_obj_x_cache_generation = 1;
+// The part of the expanded picture a zoomed view shows, in native-relative
+// coordinates. It is placed when a frame is latched and that same frame is then
+// shown through it, so the view, the room and the HUD always belong together.
 struct FieldCamera {
-    int percent=100, x=0, y=0, width=0, height=0;
+    bool active=false;
+    int percent=100, x=0, y=0, width=0, height=0, margin_x=0, margin_y=0;
     int world(int pixels) const { return (pixels*100+percent/2)/percent; }
     int screen(int pixels) const { return pixels*percent/100; }
 };
-FieldCamera camera;
+// camera belongs to the frame being latched. The picture on its way to the
+// screen is usually the one before it, whose view is kept in finished_camera.
+FieldCamera camera, finished_camera;
+std::uint64_t g_camera_frame = 0;
+// The view the player asked for; plain_* is the view without any zoom.
+struct CameraPlan {
+    int percent=100, width=0, height=0, margin_x=0, margin_y=0;
+    int plain_left=0, plain_width=240;
+};
+CameraPlan g_camera_plan;
 unsigned g_extra_top = 0;
 unsigned g_extra_bottom = 0;
 std::uint64_t g_state_epoch = 0;
+
+// One guest tick, room-relative. While a frame is drawn, RAM already holds the
+// tick that the next frame shows.
+struct GuestTick {
+    bool valid=false;
+    std::uint64_t frame=0, epoch=0;
+    int camera_x=0, camera_y=0, shake_x=0, shake_y=0, player_x=0, player_y=0;
+};
+GuestTick g_next_tick, g_drawn_tick;
 
 int minish_clip_read(std::uint32_t pc, std::uint32_t address,
                      std::uint32_t width, std::uint32_t original,
@@ -362,6 +384,64 @@ void camtrace_frame(gba::GbaBus* bus, int scroll_x, int scroll_y,
     std::fflush(f);
 }
 
+void remember_tick(GuestTick tick) {
+    const auto* ppu = gbarecomp::active_ppu();
+    tick.valid = true;
+    tick.frame = ppu ? ppu->frame_count() : 0;
+    tick.epoch = g_runtime_state_epoch;
+    // Several latches can belong to one frame.
+    if (!g_next_tick.valid || g_next_tick.frame != tick.frame ||
+        g_next_tick.epoch != tick.epoch)
+        g_drawn_tick = g_next_tick;
+    g_next_tick = tick;
+}
+
+void place_camera() {
+    const auto* ppu = gbarecomp::active_ppu();
+    const std::uint64_t frame = ppu ? ppu->frame_count() : 0;
+    if (frame != g_camera_frame) finished_camera = camera;
+    g_camera_frame = frame;
+    camera = {};
+    const CameraPlan& plan = g_camera_plan;
+    if (plan.percent == 100) return;
+    const int left = g_state.camera_x + g_state.ring_bias_x;
+    const int top = g_state.camera_y + g_state.ring_bias_y;
+    const bool drawn = g_drawn_tick.valid &&
+        g_drawn_tick.epoch == g_next_tick.epoch &&
+        g_drawn_tick.frame + 1u == g_next_tick.frame &&
+        g_drawn_tick.camera_x == left && g_drawn_tick.camera_y == top;
+    const GuestTick& tick = drawn ? g_drawn_tick : g_next_tick;
+    // A quake moves the picture inside a view that follows the steady camera.
+    const int steady_left = left - tick.shake_x, steady_top = top - tick.shake_y;
+    camera.active = true;
+    camera.margin_x = plan.margin_x;
+    camera.margin_y = plan.margin_y;
+    if (steady_left < 0 || steady_top < 0 ||
+        steady_left + 240 > g_state.room_width ||
+        steady_top + 160 > g_state.room_height ||
+        plan.width > g_state.room_width || plan.height > g_state.room_height) {
+        // Between rooms: the plain view, cut from the same larger picture.
+        camera.x = -plan.plain_left;
+        camera.width = plan.plain_width;
+        camera.height = 160;
+        return;
+    }
+    // Never past the picture or the room, whichever ends first.
+    const auto place = [](int wanted, int size, int native, int margin,
+                          int origin, int room) {
+        const int low = std::max(-margin, -origin);
+        const int high = std::min(native + margin, room - origin) - size;
+        return std::min(std::max(wanted, low), high);
+    };
+    camera.percent = plan.percent;
+    camera.width = plan.width;
+    camera.height = plan.height;
+    camera.x = place(tick.player_x - steady_left - plan.width / 2, plan.width,
+                     240, plan.margin_x, left, g_state.room_width);
+    camera.y = place(tick.player_y - 8 - steady_top - plan.height / 2, plan.height,
+                     160, plan.margin_y, top, g_state.room_height);
+}
+
 void refresh_scanline(gba::GbaBus* bus, int screen_y) {
     if (g_state.bus == bus && g_state.screen_y == screen_y) return;
 
@@ -430,6 +510,15 @@ void refresh_scanline(gba::GbaBus* bus, int screen_y) {
     g_state.hud_hide_flags = rd8(bus, kHud + 1u);
     g_state.message_active = (rd8(bus, kMessage) & 0x7Fu) != 0;
     g_state.cloud_overlay = is_hyrule_cloud_overlay(bus);
+    GuestTick tick;
+    tick.camera_x = ewram_cam_x;
+    tick.camera_y = ewram_cam_y;
+    tick.shake_x = shake_x;
+    tick.shake_y = shake_y;
+    tick.player_x = int(rd16(bus, kPlayerEntity + 0x2Eu)) - origin_x;
+    tick.player_y = int(rd16(bus, kPlayerEntity + 0x32u)) - origin_y;
+    remember_tick(tick);
+    place_camera();
     if (new_frame)
         camtrace_frame(bus, scroll_x, scroll_y, origin_x, origin_y,
                        shake_x, shake_y);
@@ -620,7 +709,7 @@ extern "C" int minish_hud_obj_x_provider(int oam_index, std::uint16_t attr0,
             continue;
         }
 
-        if (camera.percent!=100) {
+        if (camera.active) {
             const int x=camera.x+(right_hud ? camera.width-camera.world(240-raw_x) : camera.world(raw_x));
             const int y=camera.y+(element_y>=128 ? camera.height-camera.world(160-raw_y) : camera.world(raw_y));
             finish(gba::kWsObjScreenSpace,x,y);
@@ -704,7 +793,7 @@ extern "C" int minish_hud_xy_provider(int bg, int x, int y, int* sx, int* sy) {
     const int top = static_cast<int>(g_extra_top);
     const int bottom = static_cast<int>(g_extra_bottom);
     const unsigned flags = g_state.hud_hide_flags;
-    if (camera.percent!=100) {
+    if (camera.active) {
         int u=x-camera.x,v=y-camera.y;
         if (u>=0 && v>=0 && u<camera.width && v<camera.height) {
             int tx=camera.screen(u),ty=camera.screen(v);
@@ -747,6 +836,10 @@ void install_extended_view(std::uint32_t, std::uint32_t) {
     g_bus = nullptr;
     g_obj_x_cache = {};
     g_obj_x_cache_generation = 1;
+    camera = finished_camera = {};
+    g_camera_plan = {};
+    g_next_tick = {};
+    g_drawn_tick = {};
     gba::g_ws_tilemap_provider = &minish_tilemap_provider;
     gba::g_ws_authored_margin_layers = 1;
     gba::g_ws_bg_x_provider = &minish_hud_bg_x_provider;
@@ -779,32 +872,42 @@ void configure_scene_presentation(gbarecomp::RunOptions& options) {
     if (!options.camera_zoom_feature) return;
     options.camera_view=[](gbarecomp::ViewGeometry* geometry,int level,
                             gbarecomp::RunOptions::CameraView* view) {
-        camera={};
+        const CameraPlan plain{100,0,0,0,0,int(geometry->extra_left),int(geometry->width)};
+        g_camera_plan=plain;
         auto* bus=active_game_bus();
-        if (level==100 || !bus) return;
-        const int room_w=rd16(bus,kRoomControls+0x1eu),room_h=rd16(bus,kRoomControls+0x20u);
-        const int sx=std::int16_t(rd16(bus,kRoomControls+0x0au));
-        const int sy=std::int16_t(rd16(bus,kRoomControls+0x0cu));
-        const int left=sx-rd16(bus,kRoomControls+6),top=sy-rd16(bus,kRoomControls+8);
-        if (left<0 || top<0 || left+240>room_w || top+160>room_h) return;
-        const int px=int(rd16(bus,kPlayerEntity+0x2eu))-sx;
-        const int py=int(rd16(bus,kPlayerEntity+0x32u))-sy-8;
-        if (px<0 || px>240 || py<0 || py>160) return;
+        const int room_w=bus ? rd16(bus,kRoomControls+0x1eu) : 0;
+        const int room_h=bus ? rd16(bus,kRoomControls+0x20u) : 0;
         const int w=(int(geometry->width)*100+level/2)/level;
         const int h=(160*100+level/2)/level;
-        if (w>room_w || h>room_h) return;
         // Cover the largest one-sided margin. Walking into a room edge
         // moves only the source rectangle, never the captured frame stride.
         const int mx=std::max(1,w-240),my=std::max(1,h-160);
-        if (mx>int(gba::GbaPpu::kMaxExtraX) || my>int(gba::GbaPpu::kMaxExtraY)) return;
-        const int x=std::clamp(px-w/2,std::max(-mx,-left),std::min(240+mx,room_w-left)-w);
-        const int y=std::clamp(py-h/2,std::max(-my,-top),std::min(160+my,room_h-top)-h);
+        if (level==100 || !bus || w>room_w || h>room_h ||
+            mx>int(gba::GbaPpu::kMaxExtraX) || my>int(gba::GbaPpu::kMaxExtraY)) {
+            camera={};
+            return;
+        }
         geometry->extra_left=geometry->extra_right=mx;
         geometry->extra_top=geometry->extra_bottom=my;
         geometry->width=240+2*mx;
         geometry->height=160+2*my;
-        camera={level,x,y,w,h};
-        *view={mx+x,my+y,w,h};
+        g_camera_plan={level,w,h,mx,my,plain.plain_left,plain.plain_width};
+        const auto matches=[&](const FieldCamera& view) {
+            return view.active && view.margin_x==mx && view.margin_y==my &&
+                (view.percent==100 || view.percent==level);
+        };
+        const auto* ppu=gbarecomp::active_ppu();
+        const bool next_started=ppu && ppu->frame_count()==g_camera_frame &&
+            ppu->vcount()<gba::GbaPpu::kLinesVisible;
+        FieldCamera shown=next_started ? finished_camera : camera;
+        // A new zoom level has no finished picture yet; it is drawn again from
+        // this moment.
+        if (!matches(shown)) {
+            g_state.bus=nullptr;
+            refresh_scanline(bus,-my);
+            shown=finished_camera=camera;
+        }
+        *view={mx+shown.x,my+shown.y,shown.width,shown.height};
     };
 }
 
@@ -823,7 +926,7 @@ void update_extended_view(const gbarecomp::ExtendedViewFrameInfo* frame) {
     gba::g_ws_bg_xy_provider = vertical ? &minish_hud_xy_provider : nullptr;
     gba::g_ws_bg_xy_provider_layers = 1u;
     gba::g_ws_obj_attr_y_provider = vertical ? &minish_obj_y_provider : nullptr;
-    gba::g_ws_obj_scale_provider = camera.percent==100 ? nullptr : +[](int index)->unsigned {
+    gba::g_ws_obj_scale_provider = g_camera_plan.percent==100 ? nullptr : +[](int index)->unsigned {
         const auto& cached=g_obj_x_cache[static_cast<std::size_t>(index)];
         return cached.generation==g_obj_x_cache_generation ? cached.scale : 0u;
     };
