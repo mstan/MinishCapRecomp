@@ -1,4 +1,5 @@
 #include "minish_extended_view.h"
+#include "minish_hud_layout.h"
 #include "minish_object_anchor.h"
 #include "mods/minish_definitive14.h"
 
@@ -92,14 +93,11 @@ struct ObjXCacheEntry {
 
 std::array<ObjXCacheEntry, 128> g_obj_x_cache{};
 std::uint32_t g_obj_x_cache_generation = 1;
-// The part of the expanded picture a zoomed view shows, in native-relative
-// coordinates. It is placed when a frame is latched and that same frame is then
-// shown through it, so the view, the room and the HUD always belong together.
-struct FieldCamera {
+// The view is placed when a frame is latched and that same frame is then shown
+// through it, so the view, the room and the HUD always belong together.
+struct FieldCamera : HudView {
     bool active=false;
-    int percent=100, x=0, y=0, width=0, height=0, margin_x=0, margin_y=0;
-    int world(int pixels) const { return (pixels*100+percent/2)/percent; }
-    int screen(int pixels) const { return pixels*percent/100; }
+    int margin_x=0, margin_y=0;
 };
 // camera belongs to the frame being latched. The picture on its way to the
 // screen is usually the one before it, whose view is kept in finished_camera.
@@ -776,12 +774,6 @@ extern "C" int minish_obj_y_provider(int index, std::uint16_t a0,
     return 1;
 }
 
-bool hud_sample(int x, int y, unsigned flags) {
-    return (!(flags & 0x10u) && x >= 0 && x < 96 && y >= 8 && y < 32) ||
-        (!(flags & 0x80u) && x >= 200 && x < 232 && y >= 128 && y < 144) ||
-        (!(flags & 0x40u) && x >= 192 && x < 232 && y >= 144 && y < 160);
-}
-
 extern "C" int minish_hud_xy_provider(int bg, int x, int y, int* sx, int* sy) {
     if (bg != 0 || !sx || !sy) return 0;
     auto* bus = active_game_bus();
@@ -793,21 +785,7 @@ extern "C" int minish_hud_xy_provider(int bg, int x, int y, int* sx, int* sy) {
     const int top = static_cast<int>(g_extra_top);
     const int bottom = static_cast<int>(g_extra_bottom);
     const unsigned flags = g_state.hud_hide_flags;
-    if (camera.active) {
-        int u=x-camera.x,v=y-camera.y;
-        if (u>=0 && v>=0 && u<camera.width && v<camera.height) {
-            int tx=camera.screen(u),ty=camera.screen(v);
-            if (tx<96 && ty<32 && hud_sample(tx,ty,flags)) {
-                *sx=tx;*sy=ty;return 1;
-            }
-            tx=239-camera.screen(camera.width-1-u);
-            ty=159-camera.screen(camera.height-1-v);
-            if (tx>=192 && ty>=128 && hud_sample(tx,ty,flags)) {
-                *sx=tx;*sy=ty;return 1;
-            }
-        }
-        return hud_sample(x,y,flags)?-1:0;
-    }
+    if (camera.active) return zoomed_hud(camera, flags, x, y, sx, sy);
     // The XY hook receives native-relative X; corner samples borrow the
     // unchanged native HUD, including its source window masks.
     if (top && y + top >= 8 && y + top < 32 &&
@@ -827,6 +805,31 @@ extern "C" int minish_hud_xy_provider(int bg, int x, int y, int* sx, int* sy) {
     return action;
 }
 
+// How far one answer of the tilemap and HUD hooks above holds.
+extern "C" int minish_bg_span_provider(int bg, int x, int y, int* columns, int* rows) {
+    auto* bus = active_game_bus();
+    if (!bus || !columns || !rows || bg < 0 || bg > 3) return 0;
+    refresh_scanline(bus, y);
+    *columns = *rows = HudBands::kFar;
+    if (bg == 0 && !g_state.message_active) {
+        const HudBands bands = camera.active ? HudBands::zoomed(camera)
+            : HudBands::margins(static_cast<int>(g_ws_extra_left), static_cast<int>(g_ws_extra_right),
+                                static_cast<int>(g_extra_top), static_cast<int>(g_extra_bottom));
+        if (!bands.span(x, y, columns, rows)) return 0;
+    }
+    // Without a room map the tilemap hook has one answer for the whole layer.
+    if (!g_state.full_map[bg] || g_state.room_width <= 0 || g_state.room_width > 1024 ||
+        g_state.room_height <= 0 || g_state.room_height > 1024) return 1;
+    // One map tile inside the room, or everything up to it from outside.
+    const auto limit = [](int at, int size, int* run) {
+        if (at < 0) *run = std::min(*run, -at);
+        else if (at < size) *run = std::min({*run, 8 - (at & 7), size - at});
+    };
+    limit(g_state.camera_x + x + g_state.ring_bias_x, g_state.room_width, columns);
+    limit(g_state.camera_y + y + g_state.ring_bias_y, g_state.room_height, rows);
+    return 1;
+}
+
 }  // namespace
 
 void install_extended_view(std::uint32_t, std::uint32_t) {
@@ -841,6 +844,7 @@ void install_extended_view(std::uint32_t, std::uint32_t) {
     g_next_tick = {};
     g_drawn_tick = {};
     gba::g_ws_tilemap_provider = &minish_tilemap_provider;
+    gba::g_ws_bg_span_provider = &minish_bg_span_provider;
     gba::g_ws_authored_margin_layers = 1;
     gba::g_ws_bg_x_provider = &minish_hud_bg_x_provider;
     gba::g_ws_bg_x_provider_layers = 1u << 0;

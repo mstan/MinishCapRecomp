@@ -74,6 +74,10 @@ if(BUILD_TESTING)
     target_include_directories(minish_object_anchor_test PRIVATE src)
     target_compile_features(minish_object_anchor_test PRIVATE cxx_std_20)
     add_test(NAME minish_object_anchor COMMAND minish_object_anchor_test)
+    add_executable(minish_hud_layout_test tests/test_hud_layout.cpp)
+    target_include_directories(minish_hud_layout_test PRIVATE src)
+    target_compile_features(minish_hud_layout_test PRIVATE cxx_std_20)
+    add_test(NAME minish_hud_layout COMMAND minish_hud_layout_test)
 
     add_executable(minish_definitive14_patch_test
         tests/test_definitive14_patch.cpp src/mods/minish_definitive14_patch.cpp
